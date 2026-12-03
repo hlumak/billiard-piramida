@@ -107,6 +107,7 @@ test('an existing tournament round-trips through the draft unchanged', () => {
     confirmedCount: 0,
     pendingCount: 0,
     registrationState: 'open',
+    createdAt: '2026-10-20T09:00:00.000Z',
     translations: [
       { locale: 'uk', title: 'Турнір', summary: 'Коротко', details: null },
       { locale: 'pl', title: 'Turniej', summary: null, details: 'Zasady' },

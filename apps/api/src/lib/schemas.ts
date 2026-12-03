@@ -288,13 +288,15 @@ export const TOURNAMENT_RESPONSE = Type.Object({
   status: TOURNAMENT_STATUS,
   startsOn: Type.Union([ISO_DATE, Type.Null()]),
   startHour: Type.Union([Type.Integer(), Type.Null()]),
+  endHour: Type.Union([Type.Integer(), Type.Null()]),
   registrationDeadline: Type.Union([ISO_DATE, Type.Null()]),
   entryFeeGrosz: Type.Union([Type.Integer(), Type.Null()]),
   minPlayers: Type.Integer(),
   maxPlayers: Type.Union([Type.Integer(), Type.Null()]),
   confirmedCount: Type.Integer(),
   pendingCount: Type.Integer(),
-  registrationState: TOURNAMENT_REGISTRATION_STATE
+  registrationState: TOURNAMENT_REGISTRATION_STATE,
+  createdAt: Type.String()
 });
 
 export const TOURNAMENT_REGISTRATION_RESULT = Type.Object({
@@ -312,7 +314,6 @@ export const TOURNAMENT_TRANSLATION = Type.Object({
 export const ADMIN_TOURNAMENT_RESPONSE = Type.Object({
   ...TOURNAMENT_RESPONSE.properties,
   translations: Type.Array(TOURNAMENT_TRANSLATION),
-  endHour: Type.Union([Type.Integer(), Type.Null()]),
   tableIds: Type.Array(Type.Integer())
 });
 

@@ -63,6 +63,8 @@ const tournament = (over: Partial<TournamentDto> = {}): TournamentDto => ({
   confirmedCount: 8,
   pendingCount: 4,
   registrationState: 'open',
+  endHour: null,
+  createdAt: '2026-10-20T09:00:00.000Z',
   ...over
 });
 
@@ -91,10 +93,23 @@ test('a dated tournament is an Event with Warsaw time, place and entry fee', () 
   expect(event.offers).toMatchObject({ price: '200.00', priceCurrency: 'PLN', url });
   expect(event.offers.availability).toBe('https://schema.org/InStock');
   expect(event.offers.validThrough).toBe('2026-11-15T23:59:59+01:00');
+  expect(event.offers.validFrom).toBe('2026-10-20T09:00:00.000Z');
+  // No end hour set by staff: no end is claimed
+  expect(event.endDate).toBeUndefined();
   const summer = JSON.parse(
     tournamentJsonLd(tournament({ startsOn: '2026-07-04', startHour: 18 }), url) ?? 'null'
   );
   expect(summer.startDate).toBe('2026-07-04T18:00:00+02:00');
+});
+
+test('an end hour gives the Event its end, the morning after when it runs past midnight', () => {
+  const end = (over: Partial<TournamentDto>) =>
+    JSON.parse(tournamentJsonLd(tournament(over), 'x') ?? 'null').endDate;
+  expect(end({ endHour: 20 })).toBe('2026-11-15T20:00:00+01:00');
+  expect(end({ endHour: 24 })).toBe('2026-11-16T00:00:00+01:00');
+  expect(end({ startHour: 20, endHour: 25 })).toBe('2026-11-16T01:00:00+01:00');
+  // Without a start hour the end hour has nothing to follow
+  expect(end({ startHour: null, endHour: 20 })).toBeUndefined();
 });
 
 test('an undated tournament has no Event; a cancelled one says so', () => {

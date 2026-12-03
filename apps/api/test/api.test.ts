@@ -2341,6 +2341,9 @@ test('tournaments are localized, seat counts start empty, unknown slugs 404', as
   assert.equal(seeded.pendingCount, 0);
   // No date until the roster fills — that is the whole point of the announcement
   assert.equal(seeded.startsOn, null);
+  // What the page's Event markup reads: the end hour (none yet) and when it was added
+  assert.equal(seeded.endHour, null);
+  assert.ok(!Number.isNaN(Date.parse(seeded.createdAt)), 'createdAt is not a date');
 
   const uk = await app.inject({
     method: 'GET',

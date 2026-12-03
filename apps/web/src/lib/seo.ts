@@ -1,6 +1,7 @@
 import {
   addDays,
   SUPPORTED_LOCALES,
+  tournamentClosureRange,
   VENUE_TIMEZONE,
   type IsoDate,
   type Locale,
@@ -259,6 +260,13 @@ function tournamentStart(t: TournamentDto): string | null {
   return `${day}T${formatHour(t.startHour)}:00${warsawOffset(day)}`;
 }
 
+/** When it ends, for schema.org; null until staff set an end hour. */
+function tournamentEnd(t: TournamentDto): string | null {
+  const range = tournamentClosureRange(t);
+  if (range === null) return null;
+  return `${range.endDate}T${formatHour(range.endHour)}:00${warsawOffset(range.endDate)}`;
+}
+
 /**
  * The search-result description of a tournament. Staff sometimes leave the
  * summary empty or repeat the title in it, which tells a searcher nothing, so
@@ -292,6 +300,7 @@ const OFFER_AVAILABILITY: Partial<Record<TournamentDto['registrationState'], str
 export function tournamentJsonLd(t: TournamentDto, pageUrl: string): string | null {
   const startDate = tournamentStart(t);
   if (startDate === null) return null;
+  const endDate = tournamentEnd(t);
   const availability = OFFER_AVAILABILITY[t.registrationState];
   return jsonLd({
     '@context': 'https://schema.org',
@@ -299,6 +308,7 @@ export function tournamentJsonLd(t: TournamentDto, pageUrl: string): string | nu
     name: t.title,
     description: tournamentDescription(t),
     startDate,
+    ...(endDate === null ? {} : { endDate }),
     eventStatus: EVENT_STATUS[t.status] ?? 'https://schema.org/EventScheduled',
     eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
     location: venuePlace(),
@@ -314,6 +324,8 @@ export function tournamentJsonLd(t: TournamentDto, pageUrl: string): string | nu
             price: (t.entryFeeGrosz / 100).toFixed(2),
             priceCurrency: 'PLN',
             url: pageUrl,
+            // Sign-ups are taken from the moment staff add the tournament
+            validFrom: t.createdAt,
             ...(availability === undefined ? {} : { availability }),
             // The deadline day is inclusive: sign-ups close at its end
             ...(t.registrationDeadline === null

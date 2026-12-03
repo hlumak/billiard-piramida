@@ -297,6 +297,8 @@ export interface TournamentDto {
   startsOn: IsoDate | null;
   /** Venue-local start hour (18 = 18:00); null when only the date is settled */
   startHour: number | null;
+  /** On the club day's scale (25 = 01:00 the morning after); null until staff set it */
+  endHour: number | null;
   /** Last day sign-ups are accepted, inclusive */
   registrationDeadline: IsoDate | null;
   /** Paid at the reception desk; null when the club has not priced it yet */
@@ -311,6 +313,8 @@ export interface TournamentDto {
   pendingCount: number;
   /** Derived from status + play day + deadline + capacity — see `registrationStateOf` */
   registrationState: TournamentRegistrationState;
+  /** When staff added the tournament (ISO instant); sign-ups never opened before it */
+  createdAt: string;
 }
 
 /** What a visitor submits to hold a seat. */
@@ -336,8 +340,6 @@ export interface TournamentTranslationDto {
 /** Tournament row for staff: includes drafts (uk display copy) + all translations. */
 export interface AdminTournamentDto extends TournamentDto {
   translations: TournamentTranslationDto[];
-  /** On the club day's scale (25 = 01:00 the morning after); null until staff set it */
-  endHour: number | null;
   /** Spots the tournament is played on, ascending; empty = none held */
   tableIds: number[];
 }

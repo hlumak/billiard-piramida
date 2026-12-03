@@ -108,6 +108,7 @@ export function toTournamentDto(row: TournamentRow, copy: Copy, seats: SeatCount
     status: row.status,
     startsOn: asIsoDate(row.startsOn),
     startHour: row.startHour,
+    endHour: row.endHour,
     registrationDeadline,
     entryFeeGrosz: row.entryFeeGrosz,
     minPlayers: row.minPlayers,
@@ -123,7 +124,8 @@ export function toTournamentDto(row: TournamentRow, copy: Copy, seats: SeatCount
         takenSeats: seats.confirmed + seats.pending
       },
       warsawDateOf(new Date())
-    )
+    ),
+    createdAt: row.createdAt.toISOString()
   };
 }
 
@@ -164,7 +166,6 @@ export function toAdminTournamentDto(
       summary: t.summary,
       details: t.details
     })),
-    endHour: row.endHour,
     tableIds: row.tableIds
   };
 }

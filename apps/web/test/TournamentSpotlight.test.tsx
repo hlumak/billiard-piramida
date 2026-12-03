@@ -29,7 +29,9 @@ const tournament: TournamentDto = {
   maxPlayers: 16,
   confirmedCount: 8,
   pendingCount: 4,
-  registrationState: 'open'
+  registrationState: 'open',
+  endHour: null,
+  createdAt: '2026-10-20T09:00:00.000Z'
 };
 
 /** The card needs a router for its links; the pages they lead to stay empty. */
