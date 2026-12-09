@@ -199,7 +199,7 @@ function TablesNow({
   bookings: BookingDto[];
   now: number;
 }) {
-  const ordered = [...spots].sort(
+  const ordered = spots.toSorted(
     (a, b) =>
       Number(a.kind === 'darts') - Number(b.kind === 'darts') || Number(a.label) - Number(b.label)
   );
@@ -394,7 +394,7 @@ export function AdminOverview({ onOpen }: { onOpen: (pane: AdminPaneId) => void 
   }
 
   const money = (grosz: number) => formatPln(grosz, intlTag());
-  const confirmed = [...(dayBookings ?? [])].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const confirmed = (dayBookings ?? []).toSorted((a, b) => a.startsAt.localeCompare(b.startsAt));
   const playing = confirmed.filter(
     booking => Date.parse(booking.startsAt) <= now && now < Date.parse(booking.endsAt)
   );

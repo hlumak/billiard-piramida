@@ -181,7 +181,7 @@ export function checkTournamentDraft(draft: TournamentDraft): TournamentDraftChe
       startsOn,
       startHour,
       endHour,
-      tableIds: [...draft.tableIds].sort((a, b) => a - b),
+      tableIds: draft.tableIds.toSorted((a, b) => a - b),
       registrationDeadline,
       entryFeeGrosz,
       minPlayers,

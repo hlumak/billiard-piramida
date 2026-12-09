@@ -123,7 +123,7 @@ function inputFrom(draft: Draft, hours: WeeklyHours): ClosureInput {
           endDate: atMidnight ? addDays(draft.endDate, 1) : draft.endDate,
           endHour: atMidnight ? 0 : draft.endHour
         }),
-    tableIds: draft.scope === 'club' ? null : [...draft.tableIds].sort((a, b) => a - b),
+    tableIds: draft.scope === 'club' ? null : draft.tableIds.toSorted((a, b) => a - b),
     reason: draft.reason.trim() || null
   };
 }
