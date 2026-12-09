@@ -1,6 +1,7 @@
 import {
   addDays,
   isIsoDate,
+  MAX_BOOKING_MINUTES,
   MAX_CLOSURE_DAYS,
   tournamentClosureRange,
   tournamentHoldsTables,
@@ -8,10 +9,10 @@ import {
   type ClosureDto,
   type IsoDate
 } from '@repo/shared';
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { bookings, closures, type tournaments } from '../db/schema.ts';
-import { warsawDateOf, warsawHourOf, warsawInstant } from '../lib/time.ts';
+import { MINUTE_MS, warsawDateOf, warsawHourOf, warsawInstant } from '../lib/time.ts';
 
 /**
  * One advisory lock keys "the closures": a closure write holds it exclusively
@@ -106,6 +107,11 @@ export async function findClosureConflicts(
   endsAt: Date,
   tableIds: number[] | null
 ): Promise<ClosureConflictDto[]> {
+  const now = new Date();
+  // A booking still running at `from` started no earlier than the longest
+  // booking before it: the bound that lets the (status, starts_at) index
+  // skip the club's whole history, as in the availability query
+  const from = Math.max(startsAt.getTime(), now.getTime());
   const rows = await db
     .select({
       bookingId: bookings.id,
@@ -119,9 +125,10 @@ export async function findClosureConflicts(
     .where(
       and(
         eq(bookings.status, 'confirmed'),
+        gte(bookings.startsAt, new Date(from - MAX_BOOKING_MINUTES * MINUTE_MS)),
         lt(bookings.startsAt, endsAt),
         gt(bookings.endsAt, startsAt),
-        gt(bookings.endsAt, new Date()),
+        gt(bookings.endsAt, now),
         tableIds === null ? undefined : inArray(bookings.tableId, tableIds)
       )
     )

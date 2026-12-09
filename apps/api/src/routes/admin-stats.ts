@@ -2,7 +2,6 @@ import { Type } from 'typebox';
 import {
   addDays,
   hoursForDate,
-  MAX_BOOKING_MINUTES,
   nightTailMinutes,
   type AdminAnalyticsDto,
   type AdminMonthlyRevenueDto,
@@ -10,15 +9,14 @@ import {
   type IsoDate,
   type WeeklyHours
 } from '@repo/shared';
-import { and, count, desc, eq, gte, lt, lte, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import { bookings, foodItems, orderItems, tables } from '../db/schema.ts';
 import {
   ADMIN_ANALYTICS_RESPONSE,
   ADMIN_MONTHLY_REVENUE_RESPONSE,
   ADMIN_STATS_RESPONSE
 } from '../lib/schemas.ts';
-import { clubDayOf, clubDayRange, MINUTE_MS } from '../lib/time.ts';
-import type { Db } from '../db/client.ts';
+import { clubDayOf, clubDayRange } from '../lib/time.ts';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 
 /**
@@ -53,30 +51,21 @@ function monthBefore(date: string, back: number): string {
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
 }
 
-/** Spot rental + food revenue of confirmed bookings starting in [from, to). */
-async function revenueBetween(db: Db, from: Date, to: Date): Promise<number> {
-  const inRange = and(
-    eq(bookings.status, 'confirmed'),
-    gte(bookings.startsAt, from),
-    lt(bookings.startsAt, to)
-  );
-  const [[tablePart], [foodPart]] = await Promise.all([
-    db
-      .select({
-        // Net of discounts so /stats agrees with /analytics for the same day
-        grosz: sql<number>`${RENTAL_GROSZ} - coalesce(sum(${bookings.discountGrosz}), 0)::int`
-      })
-      .from(bookings)
-      .where(inRange),
-    db
-      .select({
-        grosz: sql<number>`coalesce(sum(${orderItems.quantity}::bigint * ${orderItems.unitPriceGrosz}), 0)::float8`
-      })
-      .from(orderItems)
-      .innerJoin(bookings, eq(orderItems.bookingId, bookings.id))
-      .where(inRange)
-  ]);
-  return (tablePart?.grosz ?? 0) + (foodPart?.grosz ?? 0);
+/**
+ * The same sums over only the rows `only` picks out of a query, so one pass
+ * over a week of bookings answers for today as well. Net of discounts, so
+ * /stats agrees with /analytics for the same day.
+ */
+function netRentalGroszWhere(only: SQL) {
+  return sql<number>`coalesce(sum(extract(epoch from (${bookings.endsAt} - ${bookings.startsAt})) / 3600 * ${bookings.hourlyRateGrosz}) filter (where ${only}), 0)::int - coalesce(sum(${bookings.discountGrosz}) filter (where ${only}), 0)::int`;
+}
+
+function foodGroszWhere(only: SQL) {
+  return sql<number>`coalesce(sum(${orderItems.quantity}::bigint * ${orderItems.unitPriceGrosz}) filter (where ${only}), 0)::float8`;
+}
+
+function countWhere(only: SQL) {
+  return sql<number>`(count(*) filter (where ${only}))::int`;
 }
 
 /**
@@ -92,52 +81,43 @@ export const adminStatsRoutes: FastifyPluginAsyncTypebox = async admin => {
       const now = new Date();
       const { hours } = await admin.venueConfig.get();
       // The club's today: a late night counts as the evening it began
-      const today = clubDayOf(now, hours).date;
-      const [dayStart, dayEnd] = clubDayRange(today, hours);
+      const clubToday = clubDayOf(now, hours).date;
+      const [dayStart, dayEnd] = clubDayRange(clubToday, hours);
       // Rolling windows that end with today, in whole club days
-      const weekStart = clubDayRange(addDays(today, -6), hours)[0];
-      const monthStart = clubDayRange(addDays(today, -29), hours)[0];
+      const weekStart = clubDayRange(addDays(clubToday, -6), hours)[0];
+      const monthStart = clubDayRange(addDays(clubToday, -29), hours)[0];
 
-      const confirmedToday = and(
+      // Every open panel asks for this twice a minute. It was eight queries,
+      // each on its own pooled connection; the week's confirmed bookings are
+      // now read once for the counts and the rental, once more for the food.
+      // The week holds every row the tiles count: a game under way began
+      // within the longest booking, an upcoming one starts before the day ends.
+      const inWeek = and(
         eq(bookings.status, 'confirmed'),
-        gte(bookings.startsAt, dayStart),
+        gte(bookings.startsAt, weekStart),
         lt(bookings.startsAt, dayEnd)
       );
+      const today = sql`${bookings.startsAt} >= ${dayStart}`;
+      const everyRow = sql`true`;
 
-      const [
-        [todayCount],
-        [activeCount],
-        [upcomingCount],
-        todayRevenueGrosz,
-        weekRevenueGrosz,
-        topItems
-      ] = await Promise.all([
-        db.select({ n: count() }).from(bookings).where(confirmedToday),
+      const [[tiles], [food], topItems] = await Promise.all([
         db
-          .select({ n: count() })
+          .select({
+            todayBookings: countWhere(today),
+            activeNow: countWhere(
+              sql`${bookings.startsAt} <= ${now} and ${bookings.endsAt} > ${now}`
+            ),
+            upcomingToday: countWhere(sql`${bookings.startsAt} > ${now}`),
+            todayGrosz: netRentalGroszWhere(today),
+            weekGrosz: netRentalGroszWhere(everyRow)
+          })
           .from(bookings)
-          .where(
-            and(
-              eq(bookings.status, 'confirmed'),
-              lte(bookings.startsAt, now),
-              // Implied by the next line (no booking outlasts
-              // MAX_BOOKING_MINUTES), and what bounds the index scan
-              gte(bookings.startsAt, new Date(now.getTime() - MAX_BOOKING_MINUTES * MINUTE_MS)),
-              sql`${bookings.endsAt} > ${now}`
-            )
-          ),
+          .where(inWeek),
         db
-          .select({ n: count() })
-          .from(bookings)
-          .where(
-            and(
-              eq(bookings.status, 'confirmed'),
-              sql`${bookings.startsAt} > ${now}`,
-              lt(bookings.startsAt, dayEnd)
-            )
-          ),
-        revenueBetween(db, dayStart, dayEnd),
-        revenueBetween(db, weekStart, dayEnd),
+          .select({ todayGrosz: foodGroszWhere(today), weekGrosz: foodGroszWhere(everyRow) })
+          .from(orderItems)
+          .innerJoin(bookings, eq(orderItems.bookingId, bookings.id))
+          .where(inWeek),
         db
           .select({
             foodItemId: orderItems.foodItemId,
@@ -154,12 +134,12 @@ export const adminStatsRoutes: FastifyPluginAsyncTypebox = async admin => {
       ]);
 
       return {
-        date: today,
-        todayBookings: todayCount?.n ?? 0,
-        activeNow: activeCount?.n ?? 0,
-        upcomingToday: upcomingCount?.n ?? 0,
-        todayRevenueGrosz,
-        weekRevenueGrosz,
+        date: clubToday,
+        todayBookings: tiles?.todayBookings ?? 0,
+        activeNow: tiles?.activeNow ?? 0,
+        upcomingToday: tiles?.upcomingToday ?? 0,
+        todayRevenueGrosz: (tiles?.todayGrosz ?? 0) + (food?.todayGrosz ?? 0),
+        weekRevenueGrosz: (tiles?.weekGrosz ?? 0) + (food?.weekGrosz ?? 0),
         topItems
       };
     }
