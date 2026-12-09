@@ -1,12 +1,15 @@
 import { Type } from 'typebox';
-import { DEFAULT_LOCALE, isLocale, type Locale, type TournamentDto } from '@repo/shared';
+import type { TournamentDto } from '@repo/shared';
 import { normalizePhone } from '@repo/shared/phone';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { tournamentRegistrations, tournaments, tournamentTranslations } from '../db/schema.ts';
 import {
   ERROR_RESPONSE,
+  LOCALE_QUERY,
+  SLUG_PARAMS,
   TOURNAMENT_REGISTRATION_RESULT,
-  TOURNAMENT_RESPONSE
+  TOURNAMENT_RESPONSE,
+  localeOf
 } from '../lib/schemas.ts';
 import { UNIQUE_VIOLATION, pgErrorCode } from '../lib/errors.ts';
 import {
@@ -19,10 +22,6 @@ import {
 } from '../services/tournaments.ts';
 import type { AppInstance } from '../app.ts';
 
-const LOCALE_QUERY = Type.Object({ locale: Type.Optional(Type.String({ maxLength: 5 })) });
-
-const SLUG_PARAMS = Type.Object({ slug: Type.String({ minLength: 1, maxLength: 80 }) });
-
 /** Either the sign-up landed, or it did not and the reason maps to a status code. */
 type RegisterOutcome =
   | { error: string; status: number; tournament?: undefined }
@@ -34,11 +33,6 @@ type RegisterOutcome =
  * name or a phone, which live behind /api/admin/tournaments.
  */
 export function tournamentRoutes(app: AppInstance) {
-  const localeOf = (requested: string | undefined): Locale => {
-    const value = requested ?? DEFAULT_LOCALE;
-    return isLocale(value) ? value : DEFAULT_LOCALE;
-  };
-
   /** Open sign-ups first, then announced-but-shut, then everything already over. */
   const listOrder = sql`case ${tournaments.status}
     when 'registration' then 0

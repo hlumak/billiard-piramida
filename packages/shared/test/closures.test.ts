@@ -5,7 +5,6 @@ import {
   closureSpanOn,
   clubClosureOn,
   isHourClosed,
-  isWholeDays,
   wholeDaysOf,
   wholeDaysRange,
   type ClosureDto
@@ -119,9 +118,9 @@ test('clubClosureOn: clips to opening hours and says when nothing is left', () =
   );
 });
 
-test('isWholeDays: midnight to midnight', () => {
-  assert.equal(isWholeDays(closure({ startHour: 0, endDate: '2026-10-25', endHour: 0 })), true);
-  assert.equal(isWholeDays(closure({})), false);
+test('whole days: midnight to midnight', () => {
+  assert.notEqual(wholeDaysOf(closure({ startHour: 0, endDate: '2026-10-25', endHour: 0 })), null);
+  assert.equal(wholeDaysOf(closure({})), null);
 });
 
 test('closedSpansOn: a closure through midnight reaches the late night as hours past 24', () => {
@@ -174,7 +173,6 @@ test('whole days on a week with late nights run from night end to night end', ()
   // Both forms read back as the days they cover
   assert.deepEqual(wholeDaysOf(closed, late), { first: '2026-10-24', last: '2026-10-24' });
   assert.deepEqual(wholeDaysOf(midnight, late), { first: '2026-10-24', last: '2026-10-24' });
-  assert.equal(isWholeDays(closed, late), true);
   // …but hours are hours: an early-morning closure is not "the day before"
   assert.equal(wholeDaysOf(closure({ startHour: 0, endHour: 2 }), late), null);
   assert.equal(wholeDaysOf(closed), null, 'without the hours only midnight counts');

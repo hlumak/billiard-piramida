@@ -25,7 +25,7 @@ import { normalizePhone } from '@repo/shared/phone';
 import { and, count, eq, gt, sql } from 'drizzle-orm';
 import { blacklist, bookings, tables } from '../db/schema.ts';
 import { EXCLUSION_VIOLATION, pgErrorCode } from '../lib/errors.ts';
-import { BILLIARD_GAME } from '../lib/schemas.ts';
+import { BILLIARD_GAME, ISO_DATE } from '../lib/schemas.ts';
 import { clubDayOf, clubDayRange, MINUTE_MS, warsawInstantAt } from '../lib/time.ts';
 import { createManageToken, insertOrderItems, mustLoadBookingDto } from './bookings.ts';
 import { isClosedFor } from './closures.ts';
@@ -34,7 +34,7 @@ import type { FastifyInstance } from 'fastify';
 /** Body fields the guest form and the reception desk have in common. */
 export const NEW_BOOKING_FIELDS = {
   tableId: Type.Integer({ minimum: 1, maximum: MAX_SPOT_ID }),
-  date: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
+  date: ISO_DATE,
   /** Minutes after local midnight — 18:00 or 18:30, never 18:15; past 1440 on a late night */
   startMinute: Type.Integer({
     minimum: 0,

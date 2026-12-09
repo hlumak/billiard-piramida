@@ -24,7 +24,9 @@ import {
   ADMIN_TOURNAMENT_RESPONSE,
   ERROR_RESPONSE,
   INT_ID,
+  ISO_DATE,
   LOCALE_SCHEMA,
+  cleanText,
   hasRepeatedLocale,
   TOURNAMENT_REGISTRATION_STATUS,
   TOURNAMENT_STATUS,
@@ -58,9 +60,7 @@ const TRANSLATIONS_BODY = Type.Array(
 );
 
 /** Every nullable scalar takes the same shape: absent = leave alone, null = clear. */
-const OPTIONAL_DATE = Type.Optional(
-  Type.Union([Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), Type.Null()])
-);
+const OPTIONAL_DATE = Type.Optional(Type.Union([ISO_DATE, Type.Null()]));
 /**
  * An integer or null, as ONE schema with two types. Written as a union of an
  * integer schema and a null one, Fastify's validator (which coerces types)
@@ -135,11 +135,17 @@ function rowProblem(row: {
   return null;
 }
 
-/** Blank input clears the column; anything left is trimmed. */
-function cleanText(value: string | null | undefined): string | null | undefined {
-  if (value === undefined) return undefined;
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
+/** A sign-up as the staff list shows it. */
+function toRegistrationDto(row: typeof tournamentRegistrations.$inferSelect) {
+  return {
+    id: row.id,
+    tournamentId: row.tournamentId,
+    name: row.name,
+    phone: row.phone,
+    status: row.status,
+    userId: row.userId,
+    createdAt: row.createdAt.toISOString()
+  };
 }
 
 /** Spots that don't exist would close nothing and confuse the schedule. */
@@ -493,15 +499,7 @@ export const adminTournamentRoutes: FastifyPluginAsyncTypebox = async admin => {
         // Sign-up order is the queue: first in is first on the bracket
         .orderBy(asc(tournamentRegistrations.createdAt));
 
-      return rows.map(row => ({
-        id: row.id,
-        tournamentId: row.tournamentId,
-        name: row.name,
-        phone: row.phone,
-        status: row.status,
-        userId: row.userId,
-        createdAt: row.createdAt.toISOString()
-      }));
+      return rows.map(toRegistrationDto);
     }
   );
 
@@ -553,15 +551,7 @@ export const adminTournamentRoutes: FastifyPluginAsyncTypebox = async admin => {
         // The conflict update only applies over a cancelled seat; a live one
         // comes back empty and is the duplicate it always was
         if (!row) return reply.code(409).send({ error: 'already_registered' });
-        return reply.code(201).send({
-          id: row.id,
-          tournamentId: row.tournamentId,
-          name: row.name,
-          phone: row.phone,
-          status: row.status,
-          userId: row.userId,
-          createdAt: row.createdAt.toISOString()
-        });
+        return reply.code(201).send(toRegistrationDto(row));
       } catch (err) {
         if (pgErrorCode(err) === UNIQUE_VIOLATION) {
           return reply.code(409).send({ error: 'already_registered' });
@@ -613,15 +603,7 @@ export const adminTournamentRoutes: FastifyPluginAsyncTypebox = async admin => {
         .returning();
       if (!row) return reply.code(404).send({ error: 'not_found' });
 
-      return {
-        id: row.id,
-        tournamentId: row.tournamentId,
-        name: row.name,
-        phone: row.phone,
-        status: row.status,
-        userId: row.userId,
-        createdAt: row.createdAt.toISOString()
-      };
+      return toRegistrationDto(row);
     }
   );
 

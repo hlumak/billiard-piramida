@@ -3,7 +3,7 @@ import type { AvailabilityDto, TableAvailabilityDto } from '@repo/shared';
 import { hoursForDate, isIsoDate, MAX_BOOKING_MINUTES, SLOT_MINUTES } from '@repo/shared';
 import { and, eq, gt, gte, lt } from 'drizzle-orm';
 import { bookings, tables } from '../db/schema.ts';
-import { AVAILABILITY_RESPONSE, ERROR_RESPONSE } from '../lib/schemas.ts';
+import { AVAILABILITY_RESPONSE, ERROR_RESPONSE, ISO_DATE } from '../lib/schemas.ts';
 import { loadClosuresBetween } from '../services/closures.ts';
 import { START_GRACE_MS } from '../services/create-booking.ts';
 import { MINUTE_MS, warsawInstantAt } from '../lib/time.ts';
@@ -15,7 +15,7 @@ export function availabilityRoutes(app: AppInstance) {
     {
       schema: {
         querystring: Type.Object({
-          date: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })
+          date: ISO_DATE
         }),
         response: { 200: AVAILABILITY_RESPONSE, '4xx': ERROR_RESPONSE }
       }

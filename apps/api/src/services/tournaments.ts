@@ -12,7 +12,7 @@ import { tournamentRegistrations, tournaments, tournamentTranslations } from '..
 import { warsawDateOf } from '../lib/time.ts';
 import type { Db } from '../db/client.ts';
 
-/** Copy falls back to English when a locale is missing, same as /api/menu and /api/news. */
+/** Copy falls back to English when a locale is missing, as /api/menu does (news falls back to Polish). */
 const FALLBACK_LOCALE: Locale = 'en';
 
 /** Staff read tournaments in uk, same convention as the menu and news tabs. */

@@ -72,12 +72,3 @@ export const HOUR_MS = 60 * MINUTE_MS;
 export function minutesBetween(start: Date, end: Date): number {
   return Math.round((end.getTime() - start.getTime()) / MINUTE_MS);
 }
-
-/**
- * [start, end) of a venue-local calendar day as UTC instants: local midnight
- * to the next local midnight. Not start + 24 h — the two DST days are 23 and
- * 25 hours long, and a fixed 24 h dropped (or borrowed) an hour at the edge.
- */
-export function warsawDayRange(isoDate: IsoDate): [start: Date, end: Date] {
-  return [warsawInstant(isoDate, 0), warsawInstant(addDays(isoDate, 1), 0)];
-}

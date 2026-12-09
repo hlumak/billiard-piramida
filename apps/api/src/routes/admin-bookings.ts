@@ -27,6 +27,7 @@ import {
   BOOKING_STATUS,
   ERROR_RESPONSE,
   INT_ID,
+  ISO_DATE,
   UUID
 } from '../lib/schemas.ts';
 import { EXCLUSION_VIOLATION, pgErrorCode } from '../lib/errors.ts';
@@ -83,7 +84,7 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
     {
       schema: {
         querystring: Type.Object({
-          date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })),
+          date: Type.Optional(ISO_DATE),
           status: Type.Optional(
             Type.Union([
               Type.Literal('confirmed'),
@@ -306,7 +307,7 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
         body: Type.Object(
           {
             tableId: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_SPOT_ID })),
-            date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })),
+            date: Type.Optional(ISO_DATE),
             startMinute: Type.Optional(
               Type.Integer({
                 minimum: 0,

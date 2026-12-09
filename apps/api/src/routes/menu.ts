@@ -1,9 +1,8 @@
 import { Type } from 'typebox';
 import type { MenuItemDto } from '@repo/shared';
-import { DEFAULT_LOCALE, isLocale } from '@repo/shared';
 import { eq, inArray } from 'drizzle-orm';
 import { foodItems, foodItemTranslations } from '../db/schema.ts';
-import { MENU_ITEM_RESPONSE } from '../lib/schemas.ts';
+import { LOCALE_QUERY, MENU_ITEM_RESPONSE, localeOf } from '../lib/schemas.ts';
 import type { AppInstance } from '../app.ts';
 
 const FALLBACK_LOCALE = 'en';
@@ -13,15 +12,12 @@ export function menuRoutes(app: AppInstance) {
     '/api/menu',
     {
       schema: {
-        querystring: Type.Object({
-          locale: Type.Optional(Type.String({ maxLength: 5 }))
-        }),
+        querystring: LOCALE_QUERY,
         response: { 200: Type.Array(MENU_ITEM_RESPONSE) }
       }
     },
     async (request): Promise<MenuItemDto[]> => {
-      const requested = request.query.locale ?? DEFAULT_LOCALE;
-      const locale = isLocale(requested) ? requested : DEFAULT_LOCALE;
+      const locale = localeOf(request.query.locale);
 
       const items = await app.db
         .select()

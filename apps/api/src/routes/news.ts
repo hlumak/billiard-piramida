@@ -1,9 +1,16 @@
 import { Type } from 'typebox';
 import type { Locale, NewsArticleDto, NewsItemDto } from '@repo/shared';
-import { DEFAULT_LOCALE, isLocale, isSafeUrl } from '@repo/shared';
+import { DEFAULT_LOCALE, isSafeUrl } from '@repo/shared';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { newsItems, newsItemTranslations } from '../db/schema.ts';
-import { ERROR_RESPONSE, NEWS_ARTICLE_RESPONSE, NEWS_ITEM_RESPONSE } from '../lib/schemas.ts';
+import {
+  ERROR_RESPONSE,
+  LOCALE_QUERY,
+  NEWS_ARTICLE_RESPONSE,
+  NEWS_ITEM_RESPONSE,
+  SLUG_PARAMS,
+  localeOf
+} from '../lib/schemas.ts';
 import type { AppInstance } from '../app.ts';
 
 /**
@@ -15,14 +22,6 @@ const FALLBACK_LOCALE = DEFAULT_LOCALE;
 
 type NewsItemRow = typeof newsItems.$inferSelect;
 type NewsTranslationRow = typeof newsItemTranslations.$inferSelect;
-
-const LOCALE_QUERY = Type.Object({ locale: Type.Optional(Type.String({ maxLength: 5 })) });
-const SLUG_PARAMS = Type.Object({ slug: Type.String({ minLength: 1, maxLength: 80 }) });
-
-function localeOf(requested: string | undefined): Locale {
-  const value = requested ?? DEFAULT_LOCALE;
-  return isLocale(value) ? value : DEFAULT_LOCALE;
-}
 
 /**
  * The requested locale's copy, else Polish, else nothing to show. The article

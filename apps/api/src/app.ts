@@ -16,7 +16,7 @@ import { ImageStore, UPLOADS_URL_PREFIX } from './services/images.ts';
 import { DEFAULT_TRUSTED_PROXIES, DEFAULT_UPLOADS_DIR, type AllowedOrigin } from './lib/config.ts';
 import { ERROR_RESPONSE } from './lib/schemas.ts';
 import { verifyAdminSession } from './lib/admin-session.ts';
-import { ADMIN_TOKEN_COOKIE } from './lib/cookies.ts';
+import { ADMIN_TOKEN_COOKIE, USER_TOKEN_COOKIE } from './lib/cookies.ts';
 import { serializeError, serializeRequest } from './lib/log-serializers.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -203,7 +203,7 @@ export async function buildApp({
   await app.register(jwt, {
     secret: jwtSecret ?? 'auth-disabled-placeholder',
     sign: { expiresIn: '30d' },
-    cookie: { cookieName: 'token', signed: false }
+    cookie: { cookieName: USER_TOKEN_COOKIE, signed: false }
   });
 
   // Uploaded pictures. Names are content hashes (see ImageStore), so a URL never

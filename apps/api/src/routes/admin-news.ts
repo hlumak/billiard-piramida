@@ -8,6 +8,7 @@ import {
   ERROR_RESPONSE,
   INT_ID,
   LOCALE_SCHEMA,
+  cleanText,
   hasRepeatedLocale
 } from '../lib/schemas.ts';
 import { hasArticleText } from './news.ts';
@@ -40,13 +41,6 @@ function toAdminNewsItem(item: NewsItemRow, translations: NewsTranslationRow[]) 
       content: t.content
     }))
   };
-}
-
-/** Blank input clears the column; anything left must be a safe path or http(s) URL. */
-function cleanUrl(value: string | null | undefined): string | null | undefined {
-  if (value === undefined) return undefined;
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
 }
 
 /**
@@ -113,8 +107,8 @@ export const adminNewsRoutes: FastifyPluginAsyncTypebox = async admin => {
       if (hasRepeatedLocale(translations)) {
         return reply.code(422).send({ error: 'duplicate_locale' });
       }
-      const imageUrl = cleanUrl(request.body.imageUrl) ?? null;
-      const linkUrl = cleanUrl(request.body.linkUrl) ?? null;
+      const imageUrl = cleanText(request.body.imageUrl) ?? null;
+      const linkUrl = cleanText(request.body.linkUrl) ?? null;
       if ([imageUrl, linkUrl].some(url => url !== null && !isSafeUrl(url))) {
         return reply.code(422).send({ error: 'invalid_url' });
       }
@@ -186,8 +180,8 @@ export const adminNewsRoutes: FastifyPluginAsyncTypebox = async admin => {
         return reply.code(422).send({ error: 'duplicate_locale' });
       }
       // undefined = leave the column alone, null = clear it
-      const imageUrl = cleanUrl(request.body.imageUrl);
-      const linkUrl = cleanUrl(request.body.linkUrl);
+      const imageUrl = cleanText(request.body.imageUrl);
+      const linkUrl = cleanText(request.body.linkUrl);
       if ([imageUrl, linkUrl].some(url => typeof url === 'string' && !isSafeUrl(url))) {
         return reply.code(422).send({ error: 'invalid_url' });
       }

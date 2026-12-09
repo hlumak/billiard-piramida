@@ -180,8 +180,3 @@ export function wholeDaysOf(
   const range = wholeDaysRange(days.first, days.last, hours);
   return closure.startHour === range.startHour && closure.endHour === range.endHour ? days : null;
 }
-
-/** A closure of whole days: shown as days rather than hours. */
-export function isWholeDays(closure: ClosureDto, hours?: WeeklyHours): boolean {
-  return wholeDaysOf(closure, hours) !== null;
-}

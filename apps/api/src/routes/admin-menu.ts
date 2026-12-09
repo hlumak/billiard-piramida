@@ -237,8 +237,4 @@ export const adminMenuRoutes: FastifyPluginAsyncTypebox = async admin => {
       return { deleted: true };
     }
   );
-
-  // News carousel on the home screen. Nothing references these rows, so
-  // deletes need no guard — but hiding beats deleting for a promo that may
-  // come back, hence isPublished.
 };

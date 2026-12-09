@@ -13,7 +13,8 @@ import {
   PENDING_SEAT_HOLD_MS,
   SPORT_CARD_DISCOUNT_GROSZ,
   SPOTS_COUNT,
-  type IsoDate
+  type IsoDate,
+  type WeeklyHours
 } from '@repo/shared';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -3327,9 +3328,12 @@ test('staff corrections: re-add a cancelled player, fix a name after hours chang
 });
 
 test('day ranges follow local midnights across DST', async () => {
-  const { warsawDayRange } = await import('../src/lib/time.ts');
-  const hours = (date: string) => {
-    const [start, end] = warsawDayRange(date as `${number}-${number}-${number}`);
+  const { clubDayRange } = await import('../src/lib/time.ts');
+  // No late nights: each club day runs midnight to midnight. Not start + 24 h:
+  // the two DST days are 23 and 25 hours long.
+  const week = [0, 1, 2, 3, 4, 5, 6].map(() => ({ open: 16, close: 22 })) as WeeklyHours;
+  const hours = (date: IsoDate) => {
+    const [start, end] = clubDayRange(date, week);
     return (end.getTime() - start.getTime()) / 3_600_000;
   };
   assert.equal(hours('2026-10-25'), 25); // fall back
