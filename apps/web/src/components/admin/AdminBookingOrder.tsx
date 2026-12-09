@@ -140,7 +140,7 @@ function OrderDialog({
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label="−"
+                          aria-label={`${nameBySlug.get(item.slug) ?? item.slug} −`}
                           isDisabled={busy || item.quantity <= 1}
                           onPress={() =>
                             setQuantity.mutate({ itemId: item.id, quantity: item.quantity - 1 })
@@ -154,7 +154,7 @@ function OrderDialog({
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label="+"
+                          aria-label={`${nameBySlug.get(item.slug) ?? item.slug} +`}
                           isDisabled={busy || item.quantity >= MAX_ORDER_ITEM_QUANTITY}
                           onPress={() =>
                             setQuantity.mutate({ itemId: item.id, quantity: item.quantity + 1 })

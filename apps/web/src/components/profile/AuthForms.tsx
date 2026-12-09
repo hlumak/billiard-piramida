@@ -142,6 +142,7 @@ export function AuthForms({ onSignedIn }: { onSignedIn: () => void }) {
               submit.reset();
             }}
             isRequired
+            autoComplete={tab === 'login' ? 'username' : 'tel'}
             isInvalid={phoneError !== null}
             errorMessage={phoneError ?? undefined}
           />
