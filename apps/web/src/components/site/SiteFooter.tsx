@@ -53,6 +53,14 @@ function FooterCredit() {
   );
 }
 
+function PrivacyLink() {
+  return (
+    <Link to="/privacy" className="transition-colors hover:text-golden">
+      {m.privacy_title()}
+    </Link>
+  );
+}
+
 function FooterColumn({
   title,
   links
@@ -97,7 +105,8 @@ export function SiteFooter({ variant = 'compact' }: { variant?: 'full' | 'compac
                 className="whitespace-nowrap transition-colors hover:text-golden"
               >
                 {VENUE.phone}
-              </a>
+              </a>{' '}
+              · <PrivacyLink />
             </span>
             <FooterCredit />
           </div>
@@ -140,7 +149,9 @@ function FullFooter({ year }: { year: string }) {
           back-to-top button (24–32 px up, 52–56 px tall) at the end of a page */}
       <div className="mx-auto mt-12 flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-4 border-t border-line px-5 pt-6 pb-28 md:px-10">
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] text-grey-cool">© {year} Piramida</span>
+          <span className="text-[13px] text-grey-cool">
+            © {year} Piramida · <PrivacyLink />
+          </span>
           <FooterCredit />
         </div>
         <LocaleSwitcher />

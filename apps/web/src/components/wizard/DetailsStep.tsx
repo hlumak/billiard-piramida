@@ -17,6 +17,7 @@ import { rememberBooking } from '../../lib/recent-bookings';
 import { useSubmitOnce } from '../../lib/use-submit-once';
 import { useBotCheck } from '../../lib/bot-check';
 import { BotCheckWidget } from '../BotCheckWidget';
+import { PrivacyNote } from '../PrivacyNote';
 import { PhoneField } from '../PhoneField';
 import { mutationErrorText } from '../booking/phase';
 import { goToStep, resetWizard, setSportCardCount, wizardStore } from '../../store/booking-wizard';
@@ -198,6 +199,7 @@ export function DetailsStep({ draft }: { draft: BookingDraft }) {
           )}
         </form.Field>
         <BotCheckWidget check={botCheck} />
+        <PrivacyNote />
       </form>
 
       <SportCardPicker

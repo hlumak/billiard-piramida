@@ -101,6 +101,21 @@ export interface HoursGroup {
  * near-identical lines. Built from the live config, so an owner who moves one
  * day's closing time simply splits the run.
  */
+/**
+ * The same rows with `weekday` on a row of its own. A note about one day
+ * (closed today for a private event) written on "Monday – Thursday" read as
+ * four days closed.
+ */
+export function splitOutWeekday(groups: HoursGroup[], weekday: number): HoursGroup[] {
+  return groups.flatMap(group => {
+    const at = group.weekdays.indexOf(weekday);
+    if (at === -1 || group.weekdays.length === 1) return [group];
+    return [group.weekdays.slice(0, at), [weekday], group.weekdays.slice(at + 1)]
+      .filter(weekdays => weekdays.length > 0)
+      .map(weekdays => ({ weekdays, hours: group.hours, closed: group.closed }));
+  });
+}
+
 export function groupWeeklyHours(hours: WeeklyHours): HoursGroup[] {
   const groups: HoursGroup[] = [];
   for (const weekday of WEEKDAY_DISPLAY_ORDER) {

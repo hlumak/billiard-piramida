@@ -12,6 +12,7 @@ import { authApi, storeSession, type RegisterInput } from '../../lib/auth';
 import { useSubmitOnce } from '../../lib/use-submit-once';
 import { useBotCheck } from '../../lib/bot-check';
 import { BotCheckWidget } from '../BotCheckWidget';
+import { PrivacyNote } from '../PrivacyNote';
 import { m } from '../../paraglide/messages.js';
 
 const EMPTY_CARDS: CardsState = { sportCardType: null, sportCardNumber: '' };
@@ -142,6 +143,7 @@ export function AuthForms({ onSignedIn }: { onSignedIn: () => void }) {
               submit.reset();
             }}
             isRequired
+            autoComplete={tab === 'login' ? 'username' : 'tel'}
             isInvalid={phoneError !== null}
             errorMessage={phoneError ?? undefined}
           />
@@ -186,6 +188,7 @@ export function AuthForms({ onSignedIn }: { onSignedIn: () => void }) {
               {missing}
             </p>
           ) : null}
+          {tab === 'register' ? <PrivacyNote className="text-center" /> : null}
         </form>
       </div>
     </div>

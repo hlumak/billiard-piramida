@@ -133,10 +133,13 @@ export function AdminNews() {
     },
     // Settled, not success: a move that failed halfway has still renumbered
     // some rows, and the list must show the order the server now has.
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'news'] });
-      queryClient.invalidateQueries({ queryKey: ['news'] });
-    }
+    // Returned, so the arrows stay disabled until the list is the new one:
+    // a second move made on the old list renumbered it from stale positions.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin', 'news'] }),
+        queryClient.invalidateQueries({ queryKey: ['news'] })
+      ])
   });
 
   if (isError && !items) return <QueryError error={error} onRetry={() => refetch()} />;

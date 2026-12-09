@@ -27,6 +27,7 @@ import {
   BOOKING_STATUS,
   ERROR_RESPONSE,
   INT_ID,
+  ISO_DATE,
   UUID
 } from '../lib/schemas.ts';
 import { EXCLUSION_VIOLATION, pgErrorCode } from '../lib/errors.ts';
@@ -83,7 +84,7 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
     {
       schema: {
         querystring: Type.Object({
-          date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })),
+          date: Type.Optional(ISO_DATE),
           status: Type.Optional(
             Type.Union([
               Type.Literal('confirmed'),
@@ -223,10 +224,14 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
       if (phase !== 'upcoming' && phase !== 'active') {
         return reply.code(409).send({ error: `booking_${phase}` });
       }
-      await admin.db
+      // Still confirmed: a no-show marked in the meantime keeps its status,
+      // which its black-list entry stands on
+      const [cancelled] = await admin.db
         .update(bookings)
         .set({ status: 'cancelled' })
-        .where(eq(bookings.id, booking.id));
+        .where(and(eq(bookings.id, booking.id), eq(bookings.status, 'confirmed')))
+        .returning({ id: bookings.id });
+      if (!cancelled) return reply.code(409).send({ error: 'booking_changed' });
       admin.availabilityHub.notify(
         clubDayOf(booking.startsAt, (await admin.venueConfig.get()).hours).date
       );
@@ -261,8 +266,14 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
       if (booking.startsAt.getTime() > Date.now()) {
         return reply.code(409).send({ error: 'booking_not_started' });
       }
-      await admin.db.transaction(async tx => {
-        await tx.update(bookings).set({ status: 'no_show' }).where(eq(bookings.id, booking.id));
+      const marked = await admin.db.transaction(async tx => {
+        // Still confirmed: cancelled a moment ago, it must not reach the list
+        const [row] = await tx
+          .update(bookings)
+          .set({ status: 'no_show' })
+          .where(and(eq(bookings.id, booking.id), eq(bookings.status, 'confirmed')))
+          .returning({ id: bookings.id });
+        if (!row) return false;
         // An offline client left no number to put on the list
         if (booking.customerPhone !== null) {
           await tx
@@ -270,7 +281,9 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
             .values({ phone: booking.customerPhone, reason: 'no_show', bookingId: booking.id })
             .onConflictDoNothing();
         }
+        return true;
       });
+      if (!marked) return reply.code(409).send({ error: 'booking_changed' });
       admin.availabilityHub.notify(
         clubDayOf(booking.startsAt, (await admin.venueConfig.get()).hours).date
       );
@@ -294,7 +307,7 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
         body: Type.Object(
           {
             tableId: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_SPOT_ID })),
-            date: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })),
+            date: Type.Optional(ISO_DATE),
             startMinute: Type.Optional(
               Type.Integer({
                 minimum: 0,
@@ -343,6 +356,13 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
         .from(bookings)
         .where(eq(bookings.id, request.params.id));
       if (!booking) return reply.code(404).send({ error: 'not_found' });
+
+      // A no-show is undone by restoring it, which takes its black-list entry
+      // along; cancelled instead, the entry stayed behind with nothing to
+      // restore it from
+      if (booking.status === 'no_show' && patch.status === 'cancelled') {
+        return reply.code(409).send({ error: 'booking_no_show' });
+      }
 
       const { rates, hours } = await admin.venueConfig.get();
       // Read on the club's day, so a 00:30 on a late night stays the evening's
@@ -436,15 +456,19 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
       const finalStatus = patch.status ?? booking.status;
 
       try {
-        const closed = await admin.db.transaction(async tx => {
+        const outcome = await admin.db.transaction(async tx => {
           if (
             recheckClosures &&
             finalStatus === 'confirmed' &&
             (await isClosedFor(tx, tableId, startsAt, endsAt))
           ) {
-            return true;
+            return 'closed';
           }
-          await tx
+          // Everything written here was worked out from the row as it was
+          // read above. Only if it still is that row: a guest's extension
+          // landing in between was put back to the old end, after the guest
+          // had been told it was extended.
+          const [updated] = await tx
             .update(bookings)
             .set({
               tableId,
@@ -460,7 +484,17 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
               ...(customerPhone !== undefined ? { customerPhone } : {}),
               ...(patch.status !== undefined ? { status: patch.status } : {})
             })
-            .where(eq(bookings.id, booking.id));
+            .where(
+              and(
+                eq(bookings.id, booking.id),
+                eq(bookings.status, booking.status),
+                eq(bookings.tableId, booking.tableId),
+                eq(bookings.startsAt, booking.startsAt),
+                eq(bookings.endsAt, booking.endsAt)
+              )
+            )
+            .returning({ id: bookings.id });
+          if (!updated) return 'changed';
           // "Came after all": a restored no-show takes its black-list entry
           // with it (only the one it created; an older entry stays) — unless
           // the same number has another no-show standing, which then carries
@@ -491,9 +525,10 @@ export const adminBookingRoutes: FastifyPluginAsyncTypebox = async admin => {
               await tx.delete(blacklist).where(eq(blacklist.bookingId, booking.id));
             }
           }
-          return false;
+          return 'done';
         });
-        if (closed) return reply.code(409).send({ error: 'slot_closed' });
+        if (outcome === 'closed') return reply.code(409).send({ error: 'slot_closed' });
+        if (outcome === 'changed') return reply.code(409).send({ error: 'booking_changed' });
       } catch (err) {
         // The EXCLUDE guard covers updates too: moving onto a taken slot, or
         // un-cancelling into one, lands here rather than double-booking.

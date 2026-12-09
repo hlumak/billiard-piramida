@@ -1,5 +1,5 @@
 import { Type, type Static } from 'typebox';
-import { MAX_CLOSE_HOUR, MAX_HOURLY_RATE_GROSZ } from '@repo/shared';
+import { DEFAULT_LOCALE, isLocale, MAX_CLOSE_HOUR, MAX_HOURLY_RATE_GROSZ } from '@repo/shared';
 import type {
   AdminAnalyticsDto,
   AdminCustomerDto,
@@ -15,6 +15,7 @@ import type {
   BookingSummaryDto,
   CreatedBookingDto,
   IsoDate,
+  Locale,
   MenuItemDto,
   NewsArticleDto,
   NewsItemDto,
@@ -200,6 +201,34 @@ export const LOCALE_SCHEMA = Type.Union([
   Type.Literal('pl'),
   Type.Literal('en')
 ]);
+
+/** `?locale=` on the public lists and pages; anything unknown reads as Polish. */
+export const LOCALE_QUERY = Type.Object({ locale: Type.Optional(Type.String({ maxLength: 5 })) });
+
+export const SLUG_PARAMS = Type.Object({ slug: Type.String({ minLength: 1, maxLength: 80 }) });
+
+export function localeOf(requested: string | undefined): Locale {
+  return requested !== undefined && isLocale(requested) ? requested : DEFAULT_LOCALE;
+}
+
+/**
+ * A text field of a staff form: undefined leaves the column alone, blank
+ * clears it, anything else is trimmed.
+ */
+export function cleanText(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * Whether a list of translations names a locale twice. One statement cannot
+ * upsert the same row twice, so the database refused the whole save with an
+ * error that reached staff as a 500.
+ */
+export function hasRepeatedLocale(translations: readonly { locale: string }[]): boolean {
+  return new Set(translations.map(t => t.locale)).size !== translations.length;
+}
 
 export const MENU_TRANSLATION = Type.Object({
   locale: LOCALE_SCHEMA,

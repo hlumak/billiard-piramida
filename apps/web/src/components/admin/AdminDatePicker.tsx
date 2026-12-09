@@ -70,7 +70,7 @@ export function AdminDatePicker({
           isIconOnly
           size="sm"
           variant="ghost"
-          aria-label={m.admin_all_statuses()}
+          aria-label={m.admin_clear_date()}
           onPress={() => onChange(undefined)}
         >
           <X className="size-4" />

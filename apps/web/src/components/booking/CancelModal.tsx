@@ -31,7 +31,11 @@ export function CancelModal({ booking }: { booking: BookingDto }) {
         variant="danger-soft"
         aria-label={m.cancel_booking()}
         className="h-12.5 w-full rounded-[14px] px-4 bg-[rgb(255_120_100/0.14)] text-[15px] font-semibold text-danger-soft-foreground hover:bg-[rgb(255_120_100/0.22)]"
-        onPress={() => setOpen(true)}
+        // Opened afresh: the refusal from an earlier try is not this one's
+        onPress={() => {
+          cancel.reset();
+          setOpen(true);
+        }}
       >
         {m.cancel_short()}
       </Button>

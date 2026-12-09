@@ -8,11 +8,14 @@ import {
   BILLIARD_TABLES_COUNT,
   DARTBOARDS_COUNT,
   DEFAULT_HOURLY_RATE_GROSZ,
+  MAX_BOOKING_MINUTES,
   MAX_ORDER_ITEM_QUANTITY,
   MAX_ORDER_UNITS_PER_BOOKING,
   PENDING_SEAT_HOLD_MS,
   SPORT_CARD_DISCOUNT_GROSZ,
-  SPOTS_COUNT
+  SPOTS_COUNT,
+  type IsoDate,
+  type WeeklyHours
 } from '@repo/shared';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -23,6 +26,8 @@ import { issueAdminSession } from '../src/lib/admin-session.ts';
 import { createDb } from '../src/db/client.ts';
 import { bookings, orderItems, tournamentRegistrations, users } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
+import { warsawInstantAt } from '../src/lib/time.ts';
+import { hashManageToken } from '../src/services/bookings.ts';
 
 /** Derived from the shared constants — a rate change must not silently rot these. */
 const BILLIARD_HOUR = DEFAULT_HOURLY_RATE_GROSZ['9ft'];
@@ -1783,7 +1788,8 @@ test('active booking: public cancel is rejected, admin cancel succeeds', async (
       endsAt: new Date(slotStart + 4 * SLOT),
       // Written straight to the table, so the rate the API would have locked in
       // has to be supplied here too
-      hourlyRateGrosz: BILLIARD_HOUR
+      hourlyRateGrosz: BILLIARD_HOUR,
+      manageTokenHash: hashManageToken('the-active-guests-secret')
     })
     .returning({ id: bookings.id });
   await pool.end();
@@ -1793,7 +1799,7 @@ test('active booking: public cancel is rejected, admin cancel succeeds', async (
   const pub = await app.inject({
     method: 'POST',
     url: `/api/bookings/${row.id}/cancel`,
-    headers: ip
+    headers: { ...ip, 'x-booking-token': 'the-active-guests-secret' }
   });
   assert.equal(pub.statusCode, 409);
   assert.equal(pub.json().error, 'only_upcoming_can_be_cancelled');
@@ -3323,9 +3329,12 @@ test('staff corrections: re-add a cancelled player, fix a name after hours chang
 });
 
 test('day ranges follow local midnights across DST', async () => {
-  const { warsawDayRange } = await import('../src/lib/time.ts');
-  const hours = (date: string) => {
-    const [start, end] = warsawDayRange(date as `${number}-${number}-${number}`);
+  const { clubDayRange } = await import('../src/lib/time.ts');
+  // No late nights: each club day runs midnight to midnight. Not start + 24 h:
+  // the two DST days are 23 and 25 hours long.
+  const week = [0, 1, 2, 3, 4, 5, 6].map(() => ({ open: 16, close: 22 })) as WeeklyHours;
+  const hours = (date: IsoDate) => {
+    const [start, end] = clubDayRange(date, week);
     return (end.getTime() - start.getTime()) / 3_600_000;
   };
   assert.equal(hours('2026-10-25'), 25); // fall back
@@ -3562,14 +3571,16 @@ test('black list: staff add and remove numbers by hand', async () => {
 
   const removed = await app.inject({
     method: 'DELETE',
-    url: `/api/admin/blacklist/${encodeURIComponent('+48601234777')}`,
-    headers
+    url: '/api/admin/blacklist',
+    headers,
+    payload: { phone: '+48 601 234 777' }
   });
   assert.equal(removed.statusCode, 200);
   const gone = await app.inject({
     method: 'DELETE',
-    url: `/api/admin/blacklist/${encodeURIComponent('+48601234777')}`,
-    headers
+    url: '/api/admin/blacklist',
+    headers,
+    payload: { phone: '+48 601 234 777' }
   });
   assert.equal(gone.statusCode, 404);
 });
@@ -4695,4 +4706,511 @@ test('a tournament closes its tables while it runs, and only through the tournam
   });
   assert.equal(removed.statusCode, 200);
   assert.equal(await tournamentClosure(created.id), undefined);
+});
+
+/* Two people on one booking. Each check below is made on the row as it was
+ * read; the write must land only if it still is that row. */
+
+/** `weeks` after the next Tuesday: far enough ahead to be nobody else's day. */
+function tuesdayIn(weeks: number): IsoDate {
+  const day = new Date(`${nextDate(2)}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 7 * weeks);
+  return day.toISOString().slice(0, 10) as IsoDate;
+}
+
+test('a staff edit never undoes an extension that landed while it was being made', async () => {
+  const headers = staff('198.51.100.120');
+  const secret = 'a-guest-secret-for-the-race';
+  const { db, pool } = createDb(TEST_URL);
+  const readConfig = app.venueConfig.get.bind(app.venueConfig);
+  try {
+    const startsAt = warsawInstantAt(tuesdayIn(10), 16 * 60);
+    const [booking] = await db
+      .insert(bookings)
+      .values({
+        tableId: 2,
+        customerName: 'Race Guest',
+        customerPhone: '+48512971120',
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+        hourlyRateGrosz: BILLIARD_HOUR,
+        manageTokenHash: hashManageToken(secret)
+      })
+      .returning({ id: bookings.id });
+    assert.ok(booking);
+
+    // The edit reads the booking, then the venue's hours, then writes. The
+    // guest's half hour is slipped in at the hours: after the read, before
+    // the write.
+    let extend: Promise<{ statusCode: number }> | undefined;
+    app.venueConfig.get = async () => {
+      if (extend === undefined) {
+        extend = app.inject({
+          method: 'POST',
+          url: `/api/bookings/${booking.id}/extend`,
+          headers: { 'x-booking-token': secret, 'x-forwarded-for': '198.51.100.121' },
+          payload: { additionalMinutes: 30 }
+        });
+        await extend;
+      }
+      return readConfig();
+    };
+    const edit = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${booking.id}`,
+      headers,
+      payload: { customerName: 'Renamed Guest' }
+    });
+    assert.ok(extend);
+    assert.equal((await extend).statusCode, 200);
+
+    // The guest was told "extended", so it stays extended; staff are told
+    // the booking moved under them and try again on the fresh row
+    assert.equal(edit.statusCode, 409);
+    assert.equal(edit.json().error, 'booking_changed');
+    const [row] = await db.select().from(bookings).where(eq(bookings.id, booking.id));
+    assert.ok(row);
+    assert.equal((row.endsAt.getTime() - row.startsAt.getTime()) / 60_000, 90);
+    assert.equal(row.customerName, 'Race Guest');
+
+    app.venueConfig.get = readConfig;
+    const again = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${booking.id}`,
+      headers,
+      payload: { customerName: 'Renamed Guest' }
+    });
+    assert.equal(again.statusCode, 200);
+    assert.equal(again.json().customerName, 'Renamed Guest');
+    assert.equal(spanHours(again.json()), 1.5);
+  } finally {
+    app.venueConfig.get = readConfig;
+    await pool.end();
+  }
+});
+
+test('a no-show is restored, not cancelled, and a cancelled booking is not marked one', async () => {
+  const headers = staff('198.51.100.122');
+  const HOUR = 3_600_000;
+  const hourStart = Math.floor(Date.now() / HOUR) * HOUR - 2 * HOUR;
+  const { db, pool } = createDb(TEST_URL);
+  try {
+    const [missed] = await db
+      .insert(bookings)
+      .values({
+        tableId: 9,
+        customerName: 'Missed Guest',
+        customerPhone: '+48512971122',
+        startsAt: new Date(hourStart),
+        endsAt: new Date(hourStart + HOUR),
+        hourlyRateGrosz: BILLIARD_HOUR
+      })
+      .returning({ id: bookings.id });
+    assert.ok(missed);
+    const noShow = await app.inject({
+      method: 'POST',
+      url: `/api/admin/bookings/${missed.id}/no-show`,
+      headers
+    });
+    assert.equal(noShow.statusCode, 200);
+
+    // Cancelling it would leave its black-list entry with nothing to undo it
+    const cancelled = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${missed.id}`,
+      headers,
+      payload: { status: 'cancelled' }
+    });
+    assert.equal(cancelled.statusCode, 409);
+    assert.equal(cancelled.json().error, 'booking_no_show');
+    const listed = async () =>
+      (await app.inject({ method: 'GET', url: '/api/admin/blacklist', headers }))
+        .json()
+        .some((entry: { phone: string }) => entry.phone === '+48512971122');
+    assert.equal(await listed(), true);
+
+    // Restoring is the way out, and takes the entry along
+    const restored = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${missed.id}`,
+      headers,
+      payload: { status: 'confirmed' }
+    });
+    assert.equal(restored.statusCode, 200);
+    assert.equal(await listed(), false);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('signing in forgives the wrong keys typed before it', async () => {
+  const ip = '198.51.100.123';
+  const guess = (token: string) =>
+    app.inject({
+      method: 'GET',
+      url: '/api/admin/blacklist',
+      headers: { 'x-admin-token': token, 'x-forwarded-for': ip }
+    });
+  // One short of the lockout
+  for (let i = 0; i < 9; i++) assert.equal((await guess('wrong-key')).statusCode, 401);
+  const session = await app.inject({
+    method: 'POST',
+    url: '/api/admin/session',
+    headers: { 'x-forwarded-for': ip },
+    payload: { token: 'test-admin-token' }
+  });
+  assert.equal(session.statusCode, 200);
+  // One more slip later in the shift is the first of a new run, not the tenth
+  assert.equal((await guess('wrong-key')).statusCode, 401);
+  assert.equal((await guess('test-admin-token')).statusCode, 200);
+});
+
+test("an unknown path answers in the API's own shape and counts against the limit", async () => {
+  const res = await app.inject({ method: 'GET', url: '/api/no-such-thing' });
+  assert.equal(res.statusCode, 404);
+  assert.deepEqual(res.json(), { error: 'not_found' });
+  assert.ok(res.headers['x-ratelimit-remaining'] !== undefined);
+});
+
+test("the live socket opens for the site's own pages only", async () => {
+  // A page on another site, in a visitor's browser
+  await assert.rejects(
+    app.injectWS('/api/ws', { headers: { origin: 'https://elsewhere.example' } }),
+    /403/
+  );
+  // The site itself: the origin's host is the host asked
+  const own = await app.injectWS('/api/ws', {
+    headers: { origin: 'https://club.example', host: 'club.example' }
+  });
+  own.terminate();
+  // On a port the proxy in front does not pass on with the name
+  const onPort = await app.injectWS('/api/ws', {
+    headers: { origin: 'http://127.0.0.1:8080', host: '127.0.0.1' }
+  });
+  onPort.terminate();
+  // A name that only starts like the site's is another site
+  await assert.rejects(
+    app.injectWS('/api/ws', {
+      headers: { origin: 'https://club.example.evil.test', host: 'club.example' }
+    }),
+    /403/
+  );
+  // Not a browser: no origin to check
+  const script = await app.injectWS('/api/ws');
+  script.terminate();
+});
+
+test('a locale named twice in one save is refused, not a server error', async () => {
+  const headers = staff('198.51.100.124');
+  const twice = [
+    { locale: 'pl', name: 'Sernik', title: 'Sernik' },
+    { locale: 'pl', name: 'Sernik drugi', title: 'Sernik drugi' }
+  ];
+  const dish = await app.inject({
+    method: 'POST',
+    url: '/api/admin/menu',
+    headers,
+    payload: {
+      category: 'dessert',
+      priceGrosz: 18_00,
+      translations: twice.map(({ locale, name }) => ({ locale, name }))
+    }
+  });
+  assert.equal(dish.statusCode, 422);
+  assert.equal(dish.json().error, 'duplicate_locale');
+  const news = await app.inject({
+    method: 'POST',
+    url: '/api/admin/news',
+    headers,
+    payload: { translations: twice.map(({ locale, title }) => ({ locale, title })) }
+  });
+  assert.equal(news.statusCode, 422);
+  assert.equal(news.json().error, 'duplicate_locale');
+  const tournament = await app.inject({
+    method: 'POST',
+    url: '/api/admin/tournaments',
+    headers,
+    payload: {
+      status: 'registration',
+      translations: twice.map(({ locale, title }) => ({ locale, title }))
+    }
+  });
+  assert.equal(tournament.statusCode, 422);
+  assert.equal(tournament.json().error, 'duplicate_locale');
+});
+
+test('a name of spaces alone does not make an account', async () => {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': '198.51.100.125' },
+    payload: { phone: '+48 600 700 825', name: '   ', password: 'secret-pass-1' }
+  });
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.json().error, 'invalid_name');
+});
+
+test('a booking logged at the desk opens to staff only, not to whoever has its id', async () => {
+  const headers = staff('198.51.100.126');
+  const created = await app.inject({
+    method: 'POST',
+    url: '/api/admin/bookings',
+    headers,
+    payload: {
+      tableId: 3,
+      date: tuesdayIn(30),
+      startMinute: 17 * 60,
+      durationMinutes: 60,
+      customerName: 'Desk Guest',
+      customerPhone: '+48512971126'
+    }
+  });
+  assert.equal(created.statusCode, 201);
+  const { id } = created.json();
+  const guest = { 'x-forwarded-for': '198.51.100.127' };
+
+  const view = await app.inject({ method: 'GET', url: `/api/bookings/${id}`, headers: guest });
+  assert.equal(view.statusCode, 404);
+  const cancel = await app.inject({
+    method: 'POST',
+    url: `/api/bookings/${id}/cancel`,
+    headers: guest
+  });
+  assert.equal(cancel.statusCode, 404);
+  // A made-up secret is no better than none
+  const guessed = await app.inject({
+    method: 'GET',
+    url: `/api/bookings/${id}`,
+    headers: { ...guest, 'x-booking-token': 'anything' }
+  });
+  assert.equal(guessed.statusCode, 404);
+});
+
+test('delete my account: the password is asked again, the account goes, its bookings stay', async () => {
+  const ip = { 'x-forwarded-for': '198.51.100.71' };
+  const phone = '+48 600 700 910';
+  const registered = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: ip,
+    payload: { phone, name: 'Delete Me', password: 'secret-pass-10', sportCardType: 'multisport' }
+  });
+  assert.equal(registered.statusCode, 201);
+  const userId: string = registered.json().profile.id;
+  const token = registered.cookies.find(c => c.name === 'token')?.value;
+  assert.ok(token);
+  const cookies = { token };
+
+  const booked = await app.inject({
+    method: 'POST',
+    url: '/api/bookings',
+    headers: ip,
+    cookies,
+    payload: {
+      tableId: 4,
+      // Within the two weeks a guest may book ahead
+      date: nextDate(4),
+      startMinute: 16 * 60,
+      durationMinutes: 60,
+      customerName: 'Delete Me',
+      customerPhone: phone
+    }
+  });
+  assert.equal(booked.statusCode, 201, booked.body);
+  const booking = booked.json();
+  const [owned] = await app.db.select().from(bookings).where(eq(bookings.id, booking.id));
+  assert.equal(owned?.userId, userId);
+
+  const remove = (payload: Record<string, string>, sent: Record<string, string> = cookies) =>
+    app.inject({ method: 'DELETE', url: '/api/auth/me', headers: ip, cookies: sent, payload });
+
+  // Not signed in, no password, the wrong one: nothing happens
+  assert.equal((await remove({ password: 'secret-pass-10' }, {})).statusCode, 401);
+  assert.equal((await remove({})).statusCode, 400);
+  const wrong = await remove({ password: 'not-my-password' });
+  assert.equal(wrong.statusCode, 403);
+  assert.equal(wrong.json().error, 'wrong_password');
+  assert.equal(
+    (await app.inject({ method: 'GET', url: '/api/auth/me', headers: ip, cookies })).statusCode,
+    200
+  );
+
+  const removed = await remove({ password: 'secret-pass-10' });
+  assert.equal(removed.statusCode, 200, removed.body);
+  assert.deepEqual(removed.json(), { ok: true });
+  // Both cookies are cleared, as on sign-out
+  for (const name of ['token', 'piramida.auth']) {
+    const cleared = removed.cookies.find(c => c.name === name);
+    assert.ok(cleared && (cleared.value === '' || cleared.maxAge === 0 || cleared.expires), name);
+  }
+
+  // The row is gone, and with it the hash and the card
+  assert.deepEqual(await app.db.select().from(users).where(eq(users.id, userId)), []);
+  // A session left on another device is worth nothing now
+  assert.equal(
+    (await app.inject({ method: 'GET', url: '/api/auth/me', headers: ip, cookies })).statusCode,
+    401
+  );
+  const login = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    headers: ip,
+    payload: { phone, password: 'secret-pass-10' }
+  });
+  assert.equal(login.statusCode, 401);
+
+  // The booking stays a booking: confirmed, with the name and number the
+  // club needs, managed with its own secret like any guest's
+  const [kept] = await app.db.select().from(bookings).where(eq(bookings.id, booking.id));
+  assert.equal(kept?.userId, null);
+  assert.equal(kept?.status, 'confirmed');
+  assert.equal(kept?.customerPhone, '+48600700910');
+  const viewed = await app.inject({
+    method: 'GET',
+    url: `/api/bookings/${booking.id}`,
+    headers: { ...ip, 'x-booking-token': booking.manageToken }
+  });
+  assert.equal(viewed.statusCode, 200);
+  // …and no longer opens for the old session alone
+  const bySession = await app.inject({
+    method: 'GET',
+    url: `/api/bookings/${booking.id}`,
+    headers: ip,
+    cookies
+  });
+  assert.equal(bySession.statusCode, 404);
+
+  // The number is free to register again
+  const again = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': '198.51.100.72' },
+    payload: { phone, name: 'Back Again', password: 'secret-pass-11' }
+  });
+  assert.equal(again.statusCode, 201);
+  assert.equal(again.json().profile.sportCardType, null);
+  // The old booking is not handed to the new account
+  const mine = await app.inject({
+    method: 'GET',
+    url: '/api/bookings/mine',
+    headers: { 'x-forwarded-for': '198.51.100.72' },
+    cookies: { token: again.cookies.find(c => c.name === 'token')!.value }
+  });
+  assert.deepEqual(mine.json(), []);
+});
+
+test('delete my account: a tournament seat taken while signed in stays on the roster', async () => {
+  const ip = '198.51.100.73';
+  const created = await createTournament(ip, {
+    slug: 'delete-account-cup',
+    registrationDeadline: nextDate(5),
+    minPlayers: 2,
+    maxPlayers: 8
+  });
+  const phone = '+48 600 700 911';
+  const registered = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': ip },
+    payload: { phone, name: 'Seat Keeper', password: 'secret-pass-12' }
+  });
+  const cookies = { token: registered.cookies.find(c => c.name === 'token')!.value };
+  const seat = await app.inject({
+    method: 'POST',
+    url: '/api/tournaments/delete-account-cup/register',
+    headers: { 'x-forwarded-for': ip },
+    cookies,
+    payload: { name: 'Seat Keeper', phone }
+  });
+  assert.equal(seat.statusCode, 201, seat.body);
+
+  const removed = await app.inject({
+    method: 'DELETE',
+    url: '/api/auth/me',
+    headers: { 'x-forwarded-for': ip },
+    cookies,
+    payload: { password: 'secret-pass-12' }
+  });
+  assert.equal(removed.statusCode, 200, removed.body);
+
+  const roster = await app.inject({
+    method: 'GET',
+    url: `/api/admin/tournaments/${created.id}/registrations`,
+    headers: staff(ip)
+  });
+  assert.equal(roster.statusCode, 200);
+  assert.equal(roster.json().length, 1);
+  assert.equal(roster.json()[0].phone, '+48600700911');
+  assert.equal(roster.json()[0].userId, null);
+});
+
+test('delete my account: wrong passwords count against the account like failed sign-ins', async () => {
+  const phone = '+48 600 700 912';
+  const registered = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': '198.51.100.74' },
+    payload: { phone, name: 'Guess Guard', password: 'secret-pass-13' }
+  });
+  const cookies = { token: registered.cookies.find(c => c.name === 'token')!.value };
+  const remove = (i: number, password: string) =>
+    app.inject({
+      method: 'DELETE',
+      url: '/api/auth/me',
+      headers: { 'x-forwarded-for': `203.0.113.${60 + i}` },
+      cookies,
+      payload: { password }
+    });
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await remove(i, `wrong-pass-${i}`)).statusCode, 403);
+  }
+  // Even the right one now waits out the window, and the account is intact
+  assert.equal((await remove(11, 'secret-pass-13')).statusCode, 429);
+  const me = await app.inject({
+    method: 'GET',
+    url: '/api/auth/me',
+    headers: { 'x-forwarded-for': '203.0.113.80' },
+    cookies
+  });
+  assert.equal(me.statusCode, 200);
+});
+
+test('a booking at the longest length allowed cannot be extended, by the guest or the desk', async () => {
+  const secret = 'a-guest-secret-for-the-cap';
+  // Written straight to the table: eight hours do not fit the seeded evening
+  const startsAt = warsawInstantAt(tuesdayIn(11), 12 * 60);
+  const [booking] = await app.db
+    .insert(bookings)
+    .values({
+      tableId: 2,
+      customerName: 'Long Game',
+      customerPhone: '+48512971130',
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + MAX_BOOKING_MINUTES * 60_000),
+      hourlyRateGrosz: BILLIARD_HOUR,
+      manageTokenHash: hashManageToken(secret)
+    })
+    .returning({ id: bookings.id });
+  assert.ok(booking);
+
+  const byGuest = await app.inject({
+    method: 'POST',
+    url: `/api/bookings/${booking.id}/extend`,
+    headers: { 'x-booking-token': secret, 'x-forwarded-for': '198.51.100.130' },
+    payload: { additionalMinutes: 30 }
+  });
+  assert.equal(byGuest.statusCode, 422);
+  assert.equal(byGuest.json().error, 'booking_too_long');
+
+  const byStaff = await app.inject({
+    method: 'PATCH',
+    url: `/api/admin/bookings/${booking.id}`,
+    headers: staff('198.51.100.130'),
+    payload: { extendMinutes: 30 }
+  });
+  assert.equal(byStaff.statusCode, 422);
+  assert.equal(byStaff.json().error, 'booking_too_long');
+
+  const [unchanged] = await app.db.select().from(bookings).where(eq(bookings.id, booking.id));
+  assert.equal(unchanged?.endsAt.getTime(), startsAt.getTime() + MAX_BOOKING_MINUTES * 60_000);
 });

@@ -12,7 +12,7 @@
     "start:web": "pnpm --filter @repo/web start",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "lint": "oxlint .",
+    "lint": "oxlint --deny-warnings .",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
     "db:generate": "pnpm --filter @repo/api db:generate",

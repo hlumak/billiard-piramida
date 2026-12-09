@@ -97,8 +97,8 @@ export const bookings = pgTable(
     /**
      * SHA-256 of the secret handed to the guest once, at creation: holding it
      * (or being the signed-in owner) is what lets someone view, extend, add to
-     * or cancel the booking. Null on bookings written before it existed,
-     * which stay reachable by id alone until they are over.
+     * or cancel the booking. Null on bookings logged at the desk, which only
+     * staff (and the account they were made for, if any) can reach.
      */
     manageTokenHash: text('manage_token_hash'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()

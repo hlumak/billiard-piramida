@@ -3,7 +3,7 @@ import type { AvailabilityDto, TableAvailabilityDto } from '@repo/shared';
 import { hoursForDate, isIsoDate, MAX_BOOKING_MINUTES, SLOT_MINUTES } from '@repo/shared';
 import { and, eq, gt, gte, lt } from 'drizzle-orm';
 import { bookings, tables } from '../db/schema.ts';
-import { AVAILABILITY_RESPONSE, ERROR_RESPONSE } from '../lib/schemas.ts';
+import { AVAILABILITY_RESPONSE, ERROR_RESPONSE, ISO_DATE } from '../lib/schemas.ts';
 import { loadClosuresBetween } from '../services/closures.ts';
 import { START_GRACE_MS } from '../services/create-booking.ts';
 import { MINUTE_MS, warsawInstantAt } from '../lib/time.ts';
@@ -15,7 +15,7 @@ export function availabilityRoutes(app: AppInstance) {
     {
       schema: {
         querystring: Type.Object({
-          date: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })
+          date: ISO_DATE
         }),
         response: { 200: AVAILABILITY_RESPONSE, '4xx': ERROR_RESPONSE }
       }
@@ -58,28 +58,44 @@ export function availabilityRoutes(app: AppInstance) {
         loadClosuresBetween(app.db, dayStart, dayEnd)
       ]);
 
+      // Every half hour the club is open, the last one included: a booking
+      // cannot start there (under the 1-hour minimum), but whether it is free
+      // decides if a 1:30 fits before closing. The same for every spot, so
+      // worked out once: turning a Warsaw wall time into an instant goes
+      // through Intl, and doing it per spot per slot was most of this route.
+      const lastStart = now.getTime() - START_GRACE_MS;
+      const daySlots: { startMinute: number; from: number; to: number; inPast: boolean }[] = [];
+      for (let startMinute = open * 60; startMinute < close * 60; startMinute += SLOT_MINUTES) {
+        const from = warsawInstantAt(date, startMinute).getTime();
+        daySlots.push({
+          startMinute,
+          from,
+          to: from + SLOT_MINUTES * MINUTE_MS,
+          inPast: from < lastStart
+        });
+      }
+      const spanOf = (row: { startsAt: Date; endsAt: Date }) => ({
+        from: row.startsAt.getTime(),
+        to: row.endsAt.getTime()
+      });
+
       const tableAvailability: TableAvailabilityDto[] = allTables.map(table => {
-        const busy = dayBookings.filter(b => b.tableId === table.id);
-        const shut = dayClosures.filter(c => c.tableIds === null || c.tableIds.includes(table.id));
-        const slots = [];
-        // Every half hour the club is open, the last one included: a
-        // booking cannot start there (under the 1-hour minimum), but whether
-        // it is free decides if a 1:30 fits before closing
-        for (let startMinute = open * 60; startMinute < close * 60; startMinute += SLOT_MINUTES) {
-          const slotStart = warsawInstantAt(date, startMinute);
-          const slotEnd = new Date(slotStart.getTime() + SLOT_MINUTES * MINUTE_MS);
-          const overlaps = busy.some(b => b.startsAt < slotEnd && b.endsAt > slotStart);
-          const closed = shut.some(c => c.startsAt < slotEnd && c.endsAt > slotStart);
-          const inPast = slotStart.getTime() < now.getTime() - START_GRACE_MS;
+        const busy = dayBookings.filter(b => b.tableId === table.id).map(spanOf);
+        const shut = dayClosures
+          .filter(c => c.tableIds === null || c.tableIds.includes(table.id))
+          .map(spanOf);
+        const slots = daySlots.map(slot => {
+          const overlaps = busy.some(b => b.from < slot.to && b.to > slot.from);
+          const closed = shut.some(c => c.from < slot.to && c.to > slot.from);
           // `booked` = taken (staff can still log past-but-free slots today);
           // `available` also excludes past slots for the public wizard.
-          slots.push({
-            startMinute,
-            available: !overlaps && !inPast && !closed,
+          return {
+            startMinute: slot.startMinute,
+            available: !overlaps && !slot.inPast && !closed,
             booked: overlaps,
             closed
-          });
-        }
+          };
+        });
         return { tableId: table.id, kind: table.kind, label: table.label, slots };
       });
 

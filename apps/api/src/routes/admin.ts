@@ -7,6 +7,7 @@ import {
   secretsMatch,
   verifyAdminSession
 } from '../lib/admin-session.ts';
+import { clientAddress } from '../lib/client-address.ts';
 import { FailureLimiter } from '../lib/failure-limiter.ts';
 import { adminImageRoutes } from './admin-images.ts';
 import { adminBlacklistRoutes } from './admin-blacklist.ts';
@@ -55,11 +56,16 @@ export async function adminRoutes(app: AppInstance, adminToken: string | undefin
     },
     async (request, reply) => {
       if (!adminToken) return reply.code(503).send({ error: 'admin_disabled' });
-      if (failures.isBlocked(request.ip)) return reply.code(429).send({ error: 'rate_limited' });
+      if (failures.isBlocked(clientAddress(request)))
+        return reply.code(429).send({ error: 'rate_limited' });
       if (!secretsMatch(request.body.token, adminToken)) {
-        failures.fail(request.ip);
+        failures.fail(clientAddress(request));
         return reply.code(401).send({ error: 'unauthorized' });
       }
+      // Earlier typos from this address are forgiven, as on the guests' login:
+      // nine of them across a shift used to leave the desk one slip from a
+      // lockout on its shared address
+      failures.reset(clientAddress(request));
       setAdminCookies(reply, issueAdminSession(adminToken), app.cookieSecure);
       return { ok: true };
     }
@@ -87,11 +93,11 @@ export async function adminRoutes(app: AppInstance, adminToken: string | undefin
       const header = request.headers['x-admin-token'];
       const session = request.cookies[ADMIN_TOKEN_COOKIE];
       if (typeof header === 'string') {
-        if (failures.isBlocked(request.ip)) {
+        if (failures.isBlocked(clientAddress(request))) {
           return reply.code(429).send({ error: 'rate_limited' });
         }
         if (!secretsMatch(header, adminToken)) {
-          failures.fail(request.ip);
+          failures.fail(clientAddress(request));
           return reply.code(401).send({ error: 'unauthorized' });
         }
       } else if (typeof session !== 'string' || !verifyAdminSession(adminToken, session)) {

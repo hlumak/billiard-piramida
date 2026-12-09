@@ -55,7 +55,11 @@ export function AddFoodModal({ booking }: { booking: BookingDto }) {
       <Button
         variant="outline"
         className="btn-outline h-12.5 w-full px-4 text-[15px]"
-        onPress={() => setOpen(true)}
+        // Opened afresh: the refusal from an earlier try is not this one's
+        onPress={() => {
+          addItems.reset();
+          setOpen(true);
+        }}
       >
         {m.add_food()}
       </Button>

@@ -91,6 +91,8 @@ class BotCheckController {
   /** start() was called: the widget is drawn whenever there is an element */
   private started = false;
   private undraw: (() => void) | null = null;
+  /** The script did not arrive, so there is no widget to reset: draw it anew */
+  private unloaded = false;
 
   private readonly action: BotCheckAction;
 
@@ -149,6 +151,8 @@ class BotCheckController {
         });
       })
       .catch(() => {
+        if (cancelled) return;
+        this.unloaded = true;
         this.failed = true;
         this.flush(undefined);
       });
@@ -187,7 +191,14 @@ class BotCheckController {
   reset(): void {
     this.current = null;
     this.failed = false;
-    if (this.api && this.widgetId !== null) this.api.reset(this.widgetId);
+    if (this.api && this.widgetId !== null) {
+      this.api.reset(this.widgetId);
+    } else if (this.unloaded && this.element) {
+      // One dropped request for the script used to leave the form refusing
+      // every attempt until the page was reloaded
+      this.unloaded = false;
+      this.draw(this.element);
+    }
   }
 
   private settle(token: string): void {

@@ -13,6 +13,26 @@ export const VENUE = {
 
 export const VENUE_ADDRESS = `${VENUE.street}, ${VENUE.postalCode} ${VENUE.city}`;
 
+/**
+ * Who runs the club, as the business is registered: the controller named in
+ * the privacy policy. Its address is the registered one, which is not word
+ * for word the venue's above.
+ */
+export const BUSINESS = {
+  legalName: 'O.H Oleksandr Hlumakov',
+  nip: '7252141028',
+  address: 'ul. Tatrzańska 42/44, paw. 48, 90-001 Łódź',
+  /** Where requests about personal data go */
+  email: 'hlumakovolek@gmail.com',
+  phone: '+48 889 039 807',
+  /** The person behind those contacts, in the case each language's sentence needs */
+  contactPerson: {
+    pl: 'Oleksandrem Hlumakovem',
+    uk: 'Олександра Глумакова',
+    en: 'Oleksandr Hlumakov'
+  }
+} as const;
+
 /** The phone as a tel: link — the spaces are for reading, not for dialling. */
 export const VENUE_PHONE_HREF = `tel:${VENUE.phone.replaceAll(' ', '')}`;
 

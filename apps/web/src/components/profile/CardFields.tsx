@@ -51,7 +51,8 @@ export function CardFields({
           <Label>
             {m.sport_card_label()} · {m.card_number_label()}
           </Label>
-          <Input placeholder="MS-000000" />
+          {/* A code, not prose: nothing to correct or underline */}
+          <Input placeholder="MS-000000" autoCorrect="off" spellCheck={false} />
         </TextField>
       ) : null}
 

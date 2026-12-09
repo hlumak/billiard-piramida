@@ -62,9 +62,9 @@ export function bookingRoutes(
 ) {
   /**
    * The booking, if this request may manage it: it presents the booking's
-   * secret, or comes from the signed-in account that made it. Rows from
-   * before secrets existed (no hash) stay reachable by id until they are over.
-   * Anything else reads as "not found" — no hint that the id exists.
+   * secret, or comes from the signed-in account that made it. A booking with
+   * no secret was logged at the desk and is managed there: its id alone opens
+   * nothing. Anything else reads as "not found" — no hint that the id exists.
    */
   async function loadManagedBooking(request: FastifyRequest<{ Params: { id: string } }>) {
     const [booking] = await app.db
@@ -72,9 +72,12 @@ export function bookingRoutes(
       .from(bookings)
       .where(eq(bookings.id, request.params.id));
     if (!booking) return null;
-    if (booking.manageTokenHash === null) return booking;
     const presented = request.headers[MANAGE_TOKEN_HEADER];
-    if (typeof presented === 'string' && manageTokenMatches(presented, booking.manageTokenHash)) {
+    if (
+      booking.manageTokenHash !== null &&
+      typeof presented === 'string' &&
+      manageTokenMatches(presented, booking.manageTokenHash)
+    ) {
       return booking;
     }
     if (booking.userId !== null) {

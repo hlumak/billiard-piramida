@@ -126,6 +126,12 @@ function RowActions({ booking }: { booking: BookingDto }) {
   // Once the start has passed a confirmed booking can turn out a no-show
   const started = booking.phase === 'active' || booking.phase === 'finished';
   const actionError = extend.error ?? cancel.error ?? restore.error ?? noShow.error;
+  // One line of error under the row, for the action just tried: the refusal
+  // of an earlier one stayed there through every later success
+  const run = (action: { mutate: () => void }) => () => {
+    for (const other of [extend, cancel, restore, noShow]) other.reset();
+    action.mutate();
+  };
   return (
     <div className="flex flex-col items-start gap-1 lg:items-end">
       <div className="flex flex-wrap gap-1.5 lg:justify-end">
@@ -134,12 +140,12 @@ function RowActions({ booking }: { booking: BookingDto }) {
             corrected, and a cancelled one is restored from the same modal. */}
         <AdminEditBooking booking={booking} />
         {canExtend ? (
-          <RowButton pending={extend.isPending} onPress={() => extend.mutate()} className={quiet}>
+          <RowButton pending={extend.isPending} onPress={run(extend)} className={quiet}>
             {m.extend_30m()}
           </RowButton>
         ) : null}
         {live ? (
-          <RowButton pending={cancel.isPending} onPress={() => cancel.mutate()} className={danger}>
+          <RowButton pending={cancel.isPending} onPress={run(cancel)} className={danger}>
             {m.cancel_short()}
           </RowButton>
         ) : null}
@@ -148,7 +154,7 @@ function RowActions({ booking }: { booking: BookingDto }) {
             title={m.admin_no_show_title()}
             text={m.admin_no_show_confirm()}
             confirmLabel={m.admin_no_show_action()}
-            onConfirm={() => noShow.mutate()}
+            onConfirm={run(noShow)}
           >
             {open => (
               <RowButton pending={noShow.isPending} onPress={open} className={danger}>
@@ -160,12 +166,12 @@ function RowActions({ booking }: { booking: BookingDto }) {
         {booking.phase === 'cancelled' ? (
           // Quiet like the other row actions: on a list of cancelled rows a
           // gold button each made the rarest action the loudest on screen
-          <RowButton pending={restore.isPending} onPress={() => restore.mutate()} className={quiet}>
+          <RowButton pending={restore.isPending} onPress={run(restore)} className={quiet}>
             {m.admin_restore_btn()}
           </RowButton>
         ) : null}
         {booking.phase === 'no_show' ? (
-          <RowButton pending={restore.isPending} onPress={() => restore.mutate()} className={quiet}>
+          <RowButton pending={restore.isPending} onPress={run(restore)} className={quiet}>
             {m.admin_came_after_all()}
           </RowButton>
         ) : null}

@@ -14,8 +14,7 @@ import {
   type AvailabilityDto,
   type ClosedSpan,
   type DayHours,
-  type IsoDate,
-  type TableAvailabilityDto
+  type IsoDate
 } from '@repo/shared';
 import { m } from '../../paraglide/messages.js';
 import {
@@ -40,82 +39,13 @@ import {
   wizardStore
 } from '../../store/booking-wizard';
 import { StepActions } from './WizardFrame';
-
-/** Every half hour a booking may start at: up to the last one an hour before closing. */
-function slotStarts(availability: AvailabilityDto): number[] {
-  const starts: number[] = [];
-  const last = availability.close * 60 - MIN_BOOKING_MINUTES;
-  for (let start = availability.open * 60; start <= last; start += SLOT_MINUTES) {
-    starts.push(start);
-  }
-  return starts;
-}
-
-/** Minutes free on one spot from `start`, counted in whole half hours. */
-function roomFrom(table: TableAvailabilityDto, start: number): number {
-  const free = new Set(table.slots.filter(slot => slot.available).map(slot => slot.startMinute));
-  let room = 0;
-  while (free.has(start + room)) room += SLOT_MINUTES;
-  return room;
-}
-
-/** Starts from which at least one spot is free for the shortest stay (an hour). */
-function freeStarts(availability: AvailabilityDto): number[] {
-  return slotStarts(availability).filter(start =>
-    availability.tables.some(table => roomFrom(table, start) >= MIN_BOOKING_MINUTES)
-  );
-}
-
-/**
- * Half hours staff have closed for the whole club: every spot's slot is
- * closed. Read off the live grid rather than the venue config, which a
- * guest's tab may hold for a while — the grid is refreshed the moment a
- * closure is set.
- */
-function clubClosedSlots(availability: AvailabilityDto): number[] {
-  const slots: number[] = [];
-  if (availability.tables.length === 0) return slots;
-  for (let slot = availability.open * 60; slot < availability.close * 60; slot += SLOT_MINUTES) {
-    const closed = availability.tables.every(table =>
-      table.slots.some(entry => entry.startMinute === slot && entry.closed)
-    );
-    if (closed) slots.push(slot);
-  }
-  return slots;
-}
-
-/** Starts whose shortest stay runs into a club closure: shown struck through, not dropped. */
-function clubClosedStarts(availability: AvailabilityDto, closedSlots: number[]): number[] {
-  return slotStarts(availability).filter(start =>
-    closedSlots.some(slot => slot >= start && slot < start + MIN_BOOKING_MINUTES)
-  );
-}
-
-/**
- * Runs of consecutive closed half hours as spans of hours (closures are
- * whole hours), each with the reason staff gave for it.
- */
-function closedRuns(slots: number[], reasons: readonly ClosedSpan[]): ClosedSpan[] {
-  const runs: ClosedSpan[] = [];
-  for (const slot of slots) {
-    const last = runs.at(-1);
-    const from = slot / 60;
-    const to = (slot + SLOT_MINUTES) / 60;
-    if (last && last.to === from) last.to = to;
-    else runs.push({ from, to, reason: null });
-  }
-  for (const run of runs) {
-    run.reason = reasons.find(span => span.from < run.to && span.to > run.from)?.reason ?? null;
-  }
-  return runs;
-}
-
-/** Longest booking (in minutes) starting at `start` that at least one spot can host. */
-function longestFrom(availability: AvailabilityDto, start: number): number {
-  let best = 0;
-  for (const table of availability.tables) best = Math.max(best, roomFrom(table, start));
-  return Math.min(best, MAX_BOOKING_MINUTES);
-}
+import {
+  clubClosedSlots,
+  clubClosedStarts,
+  closedRuns,
+  freeStarts,
+  longestFrom
+} from './free-spots';
 
 /**
  * What cuts the stay short from the picked start: the closure it runs into,

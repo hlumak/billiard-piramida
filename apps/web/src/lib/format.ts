@@ -81,6 +81,16 @@ export function formatDay(isoDate: IsoDate, { withYear = false } = {}): string {
 }
 
 /** Full date for summaries, e.g. "четвер, 17 липня". */
+/** "10 grudnia 2026": a date on a document, with its year and no weekday. */
+export function formatDateLong(isoDate: IsoDate): string {
+  return formatter(intlTag(), {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC'
+  }).format(utcDate(isoDate));
+}
+
 export function formatDayLong(isoDate: IsoDate): string {
   return formatter(intlTag(), {
     weekday: 'long',

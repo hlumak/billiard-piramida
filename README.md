@@ -19,10 +19,12 @@ Monorepo for the booking site of a billiard club in Poland: nine billiard tables
 
 ## Stack
 
-- **API** (`apps/api`): Fastify + TypeBox, Drizzle ORM (1.0 RC) on PostgreSQL 18,
+- **API** (`apps/api`): Fastify + TypeBox, Drizzle ORM (1.0 RC) on PostgreSQL 19,
   runs on Node's native type stripping (no build step)
 - **Web** (`apps/web`): TanStack Start (SSR) + TanStack Query/Store/Form, HeroUI v3,
-  Paraglide JS for i18n (pl default · uk · en; locale = cookie → browser language → pl)
+  Paraglide JS for i18n (pl default · uk · en). The address decides the language
+  (`/`, `/uk/…`, `/en/…`); the bare domain follows the language a visitor picked in
+  the switcher, then the browser's, then pl
 - **Shared** (`packages/shared`): business rules (hours, pricing, venue) and DTO types
 
 Node 26.15.0 (`.node-version` pins the major, v26), pnpm 12.28.0 (`packageManager`).
@@ -32,9 +34,9 @@ project's version (without `PNPM_VERSION` it installs the latest):
 
 ```sh
 # Linux / macOS
-curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.14.0 sh -
+curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.28.0 sh -
 # Windows (PowerShell)
-$env:PNPM_VERSION = "12.14.0"; Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
+$env:PNPM_VERSION = "12.28.0"; Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
 ```
 
 Servers need no pnpm: everything builds inside Docker, and the runtime images
@@ -93,8 +95,11 @@ names the commit an image was built from.
 
 `.github/workflows/deploy.yaml` runs the script for every commit on `main` whose
 CI passed. A commit message containing `[skip deploy]` is left out (for a
-migration better run at night, say); deploy it later with "Run workflow" on the
-Deploy page, which takes a full sha or defaults to the latest `main`.
+migration better run at night, say), and so is every later commit until that one
+is live: the script refuses an automatic deploy that would carry it along.
+Release it with "Run workflow" on the Deploy page, which takes a full sha or
+defaults to the latest `main`; on the server by hand that is
+`scripts/deploy.sh <sha> manual`.
 
 The workflow connects with a key that may run only the script. On the server, in
 `/root/.ssh/authorized_keys`:
@@ -105,7 +110,7 @@ restrict,command="/root/billiard-piramida/scripts/deploy.sh" ssh-ed25519 AAAA…
 
 `restrict` turns off the shell, port forwarding and the rest; the forced command
 receives what the client asked to run as `SSH_ORIGINAL_COMMAND` and accepts only
-a full sha of a commit on `main`. The GitHub environment `production` holds three
+a full sha of a commit on `main`, with `manual` after it for a run by hand. The GitHub environment `production` holds three
 secrets: `DEPLOY_HOST` (the server's address), `DEPLOY_KNOWN_HOSTS` (its line
 `<address> ssh-ed25519 …`) and `DEPLOY_SSH_KEY` (the private key). The address
 stays out of this repository because Cloudflare hides the origin. To replace
@@ -144,6 +149,12 @@ it (`docker volume rm`) once the new server has run for a few days.
 
 `pnpm lint` · `pnpm fmt:check` · `pnpm typecheck` · `pnpm test` (the API tests need
 the Postgres container) · `pnpm build` — all run in CI (`.github/workflows/ci.yaml`).
+
+CI then builds both images, starts them together as the server does and asks
+them for a page (`scripts/smoke.sh`, which also runs against a local
+`docker compose --profile app up`), and only then publishes them. Once a month
+`.github/workflows/cloudflare-ips.yaml` compares the Cloudflare ranges in
+`nginx/default.conf` with the published list.
 
 ## Search Console report
 

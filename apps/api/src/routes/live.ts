@@ -1,5 +1,8 @@
 import { isIsoDate, type IsoDate } from '@repo/shared';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppInstance } from '../app.ts';
+import { clientAddress } from '../lib/client-address.ts';
+import type { AllowedOrigin } from '../lib/config.ts';
 
 /** A single viewer rarely watches more than a couple of dates. */
 const MAX_SUBSCRIPTIONS = 4;
@@ -27,7 +30,34 @@ function parseClientMessage(raw: string): ClientMessage | null {
     : null;
 }
 
-export function liveRoutes(app: AppInstance) {
+/**
+ * Whether a page on `origin` may open the socket: the site itself (the host
+ * the request names; the port is not compared, since the proxy in front
+ * passes the name on without it) or an origin CORS already lets in. Browsers do not apply
+ * CORS to a WebSocket handshake, so without this any page on the web could
+ * hold sockets open from its visitors' browsers and spend their cap.
+ */
+export function isAllowedSocketOrigin(
+  origin: string,
+  hostname: string,
+  allowedOrigins: AllowedOrigin[] | undefined
+): boolean {
+  let originHostname: string;
+  try {
+    originHostname = new URL(origin).hostname;
+  } catch {
+    return false;
+  }
+  if (originHostname === hostname) return true;
+  return (allowedOrigins ?? []).some(allowed =>
+    typeof allowed === 'string' ? allowed === origin : allowed.test(origin)
+  );
+}
+
+export function liveRoutes(
+  app: AppInstance,
+  { allowedOrigins }: { allowedOrigins: AllowedOrigin[] | undefined }
+) {
   // Each socket is held for up to an hour; without a cap one client could
   // open them until memory or file descriptors run out
   const socketsByIp = new Map<string, number>();
@@ -35,8 +65,25 @@ export function liveRoutes(app: AppInstance) {
   // Not counted by the global request limiter: a handshake per page load would
   // spend the visitor's budget on a socket that is capped per IP right here
   // (and by nginx), and a refused handshake only feeds the client's retry loop
-  app.get('/api/ws', { websocket: true, config: { rateLimit: false } }, (socket, request) => {
-    const ip = request.ip;
+  const route = {
+    websocket: true,
+    config: { rateLimit: false },
+    // Every browser names the page's origin on the handshake; a client that
+    // sends none is not a browser and has no visitor to borrow
+    preValidation: async (request: FastifyRequest, reply: FastifyReply) => {
+      const { origin } = request.headers;
+      if (
+        origin !== undefined &&
+        !isAllowedSocketOrigin(origin, request.hostname, allowedOrigins)
+      ) {
+        return reply.code(403).send({ error: 'forbidden' });
+      }
+      return undefined;
+    }
+  } as const;
+
+  app.get('/api/ws', route, (socket, request) => {
+    const ip = clientAddress(request);
     const open = socketsByIp.get(ip) ?? 0;
     if (open >= MAX_SOCKETS_PER_IP) {
       socket.close(CLOSE_POLICY_VIOLATION, 'too many connections');

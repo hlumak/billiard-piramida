@@ -16,7 +16,8 @@ import { ImageStore, UPLOADS_URL_PREFIX } from './services/images.ts';
 import { DEFAULT_TRUSTED_PROXIES, DEFAULT_UPLOADS_DIR, type AllowedOrigin } from './lib/config.ts';
 import { ERROR_RESPONSE } from './lib/schemas.ts';
 import { verifyAdminSession } from './lib/admin-session.ts';
-import { ADMIN_TOKEN_COOKIE } from './lib/cookies.ts';
+import { ADMIN_TOKEN_COOKIE, USER_TOKEN_COOKIE } from './lib/cookies.ts';
+import { serializeError, serializeRequest } from './lib/log-serializers.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
 import { liveRoutes } from './routes/live.ts';
@@ -130,7 +131,12 @@ export async function buildApp({
   const app = Fastify({
     logger:
       typeof logger === 'object'
-        ? { ...logger, redact: { paths: ['req.headers.authorization'], remove: true } }
+        ? {
+            ...logger,
+            redact: { paths: ['req.headers.authorization'], remove: true },
+            // No bound query values, and no phone a member of staff searched by
+            serializers: { err: serializeError, req: serializeRequest }
+          }
         : logger,
     // Behind nginx: X-Forwarded-For is honoured only when the connecting peer
     // is one of these addresses/CIDRs, so request.ip (rate-limit key) is the
@@ -197,7 +203,7 @@ export async function buildApp({
   await app.register(jwt, {
     secret: jwtSecret ?? 'auth-disabled-placeholder',
     sign: { expiresIn: '30d' },
-    cookie: { cookieName: 'token', signed: false }
+    cookie: { cookieName: USER_TOKEN_COOKIE, signed: false }
   });
 
   // Uploaded pictures. Names are content hashes (see ImageStore), so a URL never
@@ -263,6 +269,12 @@ export async function buildApp({
       .send({ error: FRAMEWORK_ERROR_CODES[statusCode] ?? 'bad_request' });
   });
 
+  // An unknown path costs the visitor's budget like any other request: left
+  // to Fastify's default it was free, and answered in a shape of its own
+  app.setNotFoundHandler({ preHandler: app.rateLimit() }, (_request, reply) =>
+    reply.code(404).send({ error: 'not_found' })
+  );
+
   app.get(
     '/health',
     { schema: { response: { 200: Type.Object({ status: Type.String() }) } } },
@@ -295,7 +307,7 @@ export async function buildApp({
   newsRoutes(app);
   tournamentRoutes(app);
   bookingRoutes(app, { createLimitPerHour: bookingCreateLimit });
-  liveRoutes(app);
+  liveRoutes(app, { allowedOrigins });
   authRoutes(app, jwtSecret !== undefined);
   await adminRoutes(app, adminToken);
 

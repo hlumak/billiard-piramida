@@ -1,8 +1,10 @@
 name: Deploy
 
 # Puts each commit on main live once CI has passed and published its images.
-# A commit message with [skip deploy] stays out; "Run workflow" on this page
-# deploys the latest main, or a full commit sha typed in.
+# A commit message with [skip deploy] stays out, and holds back the automatic
+# deploys after it (scripts/deploy.sh refuses them) until "Run workflow" on
+# this page releases it: that deploys the latest main, or a full commit sha
+# typed in.
 on:
   workflow_run:
     workflows: [CI]
@@ -44,6 +46,8 @@ jobs:
       - name: Deploy over SSH
         env:
           SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
+          # By hand, commits marked [skip deploy] go out too
+          MODE: ${{ github.event_name == 'workflow_dispatch' && 'manual' || '' }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -56,8 +60,8 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/deploy
-          # The key can only run scripts/deploy.sh, which takes the sha as its
-          # one argument (README, "Automatic deploys")
+          # The key can only run scripts/deploy.sh, which takes the sha and,
+          # for a run by hand, the word "manual" (README, "Automatic deploys")
           ssh -i ~/.ssh/deploy -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
-            "root@$DEPLOY_HOST" "$SHA"
+            "root@$DEPLOY_HOST" "$SHA${MODE:+ $MODE}"

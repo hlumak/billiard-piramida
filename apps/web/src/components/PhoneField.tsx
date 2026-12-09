@@ -354,7 +354,8 @@ export function PhoneField({
   name,
   isInvalid = false,
   errorMessage,
-  isRequired = false
+  isRequired = false,
+  autoComplete = 'tel'
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -363,6 +364,12 @@ export function PhoneField({
   isInvalid?: boolean | undefined;
   errorMessage?: string | undefined;
   isRequired?: boolean | undefined;
+  /**
+   * `tel` offers the visitor's own number. Where the number is what an
+   * account signs in with, `username` lets a password manager offer it
+   * together with the password it saved.
+   */
+  autoComplete?: 'tel' | 'username' | undefined;
 }) {
   const id = useId();
   const errorId = `${id}-error`;
@@ -413,7 +420,7 @@ export function PhoneField({
         international={false}
         labels={LABELS[getLocale()]}
         limitMaxLength
-        autoComplete="tel"
+        autoComplete={autoComplete}
         numberInputProps={{
           placeholder: m.phone_placeholder(),
           'aria-invalid': isInvalid || undefined,

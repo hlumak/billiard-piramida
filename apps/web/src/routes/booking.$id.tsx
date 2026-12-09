@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, createFileRoute, notFound } from '@tanstack/react-router';
 import { PageLayout } from '../components/site/PageLayout';
 import { BookingDetails } from '../components/booking/BookingDetails';
+import { QueryError } from '../components/QueryError';
 import { ApiError } from '../lib/api';
 import { bookingQuery, menuQuery } from '../lib/queries';
 import { m } from '../paraglide/messages.js';
@@ -55,7 +56,7 @@ function BookingMissing({ message }: { message: string }) {
 function BookingPage() {
   const { id } = Route.useParams();
   const { new: justCreated } = Route.useSearch();
-  const { data: booking, isPending, error } = useQuery(bookingQuery(id));
+  const { data: booking, isPending, error, refetch } = useQuery(bookingQuery(id));
   // A fresh booking opens with its own "confirmed" heading instead of the title
   // — only once it is here: while it loads or if it fails, the page keeps its title
   const celebrate = justCreated === true && booking !== undefined && booking.phase !== 'cancelled';
@@ -68,14 +69,12 @@ function BookingPage() {
         </div>
       ) : booking ? (
         <BookingDetails booking={booking} justCreated={justCreated === true} />
+      ) : error instanceof ApiError && error.status === 404 ? (
+        <BookingMissing message={m.booking_not_found()} />
       ) : (
-        <BookingMissing
-          message={
-            error instanceof ApiError && error.status === 404
-              ? m.booking_not_found()
-              : m.err_generic()
-          }
-        />
+        // Anything but "no such booking" may pass (a dropped connection, the
+        // API restarting): offer another try, not only the way home
+        <QueryError error={error} onRetry={() => refetch()} />
       )}
     </PageLayout>
   );

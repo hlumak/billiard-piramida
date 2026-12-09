@@ -272,3 +272,42 @@ test('the connect-time guard refuses a name that resolves privately after the pr
     server.close();
   }
 });
+
+test('a body that breaks off half-way is a failed import, not a crash', async () => {
+  const broken = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(ONE_PIXEL_PNG.subarray(0, 20));
+        },
+        pull(controller) {
+          controller.error(new Error('socket hang up'));
+        }
+      }),
+      { status: 200, headers: { 'content-type': 'image/png' } }
+    );
+  const net = fakeNet({ 'https://cdn.example.com/broken.png': broken });
+  await assert.rejects(
+    importPostImage('https://cdn.example.com/broken.png', store, net.deps),
+    (err: unknown) => err instanceof PostImageError && err.code === 'import_failed'
+  );
+});
+
+test('an oversized body is let go of without being read', async () => {
+  let cancelled = false;
+  const huge = () =>
+    new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled = true;
+        }
+      }),
+      { status: 200, headers: { 'content-type': 'image/png', 'content-length': '999999999' } }
+    );
+  const net = fakeNet({ 'https://cdn.example.com/huge.png': huge });
+  await assert.rejects(
+    importPostImage('https://cdn.example.com/huge.png', store, net.deps),
+    (err: unknown) => err instanceof PostImageError && err.code === 'import_failed'
+  );
+  assert.equal(cancelled, true);
+});

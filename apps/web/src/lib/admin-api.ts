@@ -165,7 +165,8 @@ export const adminApi = {
       body: { phone, note }
     }),
   removeFromBlacklist: (phone: string) =>
-    request<{ deleted: boolean }>(`/api/admin/blacklist/${encodeURIComponent(phone)}`, {
+    request<{ deleted: boolean }>('/api/admin/blacklist', {
+      body: { phone },
       method: 'DELETE'
     }),
   updateBooking: (id: string, patch: AdminBookingPatch) =>
