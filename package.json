@@ -21,8 +21,8 @@
     "gsc": "node scripts/gsc.mjs"
   },
   "devDependencies": {
-    "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
     "oxlint-plugin-react-doctor": "0.9.23",
     "typescript": "7.0.2"
   },
