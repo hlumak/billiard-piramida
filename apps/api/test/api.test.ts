@@ -12,7 +12,8 @@ import {
   MAX_ORDER_UNITS_PER_BOOKING,
   PENDING_SEAT_HOLD_MS,
   SPORT_CARD_DISCOUNT_GROSZ,
-  SPOTS_COUNT
+  SPOTS_COUNT,
+  type IsoDate
 } from '@repo/shared';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -23,6 +24,8 @@ import { issueAdminSession } from '../src/lib/admin-session.ts';
 import { createDb } from '../src/db/client.ts';
 import { bookings, orderItems, tournamentRegistrations, users } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
+import { warsawInstantAt } from '../src/lib/time.ts';
+import { hashManageToken } from '../src/services/bookings.ts';
 
 /** Derived from the shared constants — a rate change must not silently rot these. */
 const BILLIARD_HOUR = DEFAULT_HOURLY_RATE_GROSZ['9ft'];
@@ -4695,4 +4698,161 @@ test('a tournament closes its tables while it runs, and only through the tournam
   });
   assert.equal(removed.statusCode, 200);
   assert.equal(await tournamentClosure(created.id), undefined);
+});
+
+/* Two people on one booking. Each check below is made on the row as it was
+ * read; the write must land only if it still is that row. */
+
+/** `weeks` after the next Tuesday: far enough ahead to be nobody else's day. */
+function tuesdayIn(weeks: number): IsoDate {
+  const day = new Date(`${nextDate(2)}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 7 * weeks);
+  return day.toISOString().slice(0, 10) as IsoDate;
+}
+
+test('a staff edit never undoes an extension that landed while it was being made', async () => {
+  const headers = staff('198.51.100.120');
+  const secret = 'a-guest-secret-for-the-race';
+  const { db, pool } = createDb(TEST_URL);
+  const readConfig = app.venueConfig.get.bind(app.venueConfig);
+  try {
+    const startsAt = warsawInstantAt(tuesdayIn(10), 16 * 60);
+    const [booking] = await db
+      .insert(bookings)
+      .values({
+        tableId: 2,
+        customerName: 'Race Guest',
+        customerPhone: '+48512971120',
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+        hourlyRateGrosz: BILLIARD_HOUR,
+        manageTokenHash: hashManageToken(secret)
+      })
+      .returning({ id: bookings.id });
+    assert.ok(booking);
+
+    // The edit reads the booking, then the venue's hours, then writes. The
+    // guest's half hour is slipped in at the hours: after the read, before
+    // the write.
+    let extend: Promise<{ statusCode: number }> | undefined;
+    app.venueConfig.get = async () => {
+      if (extend === undefined) {
+        extend = app.inject({
+          method: 'POST',
+          url: `/api/bookings/${booking.id}/extend`,
+          headers: { 'x-booking-token': secret, 'x-forwarded-for': '198.51.100.121' },
+          payload: { additionalMinutes: 30 }
+        });
+        await extend;
+      }
+      return readConfig();
+    };
+    const edit = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${booking.id}`,
+      headers,
+      payload: { customerName: 'Renamed Guest' }
+    });
+    assert.ok(extend);
+    assert.equal((await extend).statusCode, 200);
+
+    // The guest was told "extended", so it stays extended; staff are told
+    // the booking moved under them and try again on the fresh row
+    assert.equal(edit.statusCode, 409);
+    assert.equal(edit.json().error, 'booking_changed');
+    const [row] = await db.select().from(bookings).where(eq(bookings.id, booking.id));
+    assert.ok(row);
+    assert.equal((row.endsAt.getTime() - row.startsAt.getTime()) / 60_000, 90);
+    assert.equal(row.customerName, 'Race Guest');
+
+    app.venueConfig.get = readConfig;
+    const again = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${booking.id}`,
+      headers,
+      payload: { customerName: 'Renamed Guest' }
+    });
+    assert.equal(again.statusCode, 200);
+    assert.equal(again.json().customerName, 'Renamed Guest');
+    assert.equal(spanHours(again.json()), 1.5);
+  } finally {
+    app.venueConfig.get = readConfig;
+    await pool.end();
+  }
+});
+
+test('a no-show is restored, not cancelled, and a cancelled booking is not marked one', async () => {
+  const headers = staff('198.51.100.122');
+  const HOUR = 3_600_000;
+  const hourStart = Math.floor(Date.now() / HOUR) * HOUR - 2 * HOUR;
+  const { db, pool } = createDb(TEST_URL);
+  try {
+    const [missed] = await db
+      .insert(bookings)
+      .values({
+        tableId: 9,
+        customerName: 'Missed Guest',
+        customerPhone: '+48512971122',
+        startsAt: new Date(hourStart),
+        endsAt: new Date(hourStart + HOUR),
+        hourlyRateGrosz: BILLIARD_HOUR
+      })
+      .returning({ id: bookings.id });
+    assert.ok(missed);
+    const noShow = await app.inject({
+      method: 'POST',
+      url: `/api/admin/bookings/${missed.id}/no-show`,
+      headers
+    });
+    assert.equal(noShow.statusCode, 200);
+
+    // Cancelling it would leave its black-list entry with nothing to undo it
+    const cancelled = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${missed.id}`,
+      headers,
+      payload: { status: 'cancelled' }
+    });
+    assert.equal(cancelled.statusCode, 409);
+    assert.equal(cancelled.json().error, 'booking_no_show');
+    const listed = async () =>
+      (await app.inject({ method: 'GET', url: '/api/admin/blacklist', headers }))
+        .json()
+        .some((entry: { phone: string }) => entry.phone === '+48512971122');
+    assert.equal(await listed(), true);
+
+    // Restoring is the way out, and takes the entry along
+    const restored = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/bookings/${missed.id}`,
+      headers,
+      payload: { status: 'confirmed' }
+    });
+    assert.equal(restored.statusCode, 200);
+    assert.equal(await listed(), false);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('signing in forgives the wrong keys typed before it', async () => {
+  const ip = '198.51.100.123';
+  const guess = (token: string) =>
+    app.inject({
+      method: 'GET',
+      url: '/api/admin/blacklist',
+      headers: { 'x-admin-token': token, 'x-forwarded-for': ip }
+    });
+  // One short of the lockout
+  for (let i = 0; i < 9; i++) assert.equal((await guess('wrong-key')).statusCode, 401);
+  const session = await app.inject({
+    method: 'POST',
+    url: '/api/admin/session',
+    headers: { 'x-forwarded-for': ip },
+    payload: { token: 'test-admin-token' }
+  });
+  assert.equal(session.statusCode, 200);
+  // One more slip later in the shift is the first of a new run, not the tenth
+  assert.equal((await guess('wrong-key')).statusCode, 401);
+  assert.equal((await guess('test-admin-token')).statusCode, 200);
 });

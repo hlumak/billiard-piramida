@@ -60,6 +60,10 @@ export async function adminRoutes(app: AppInstance, adminToken: string | undefin
         failures.fail(request.ip);
         return reply.code(401).send({ error: 'unauthorized' });
       }
+      // Earlier typos from this address are forgiven, as on the guests' login:
+      // nine of them across a shift used to leave the desk one slip from a
+      // lockout on its shared address
+      failures.reset(request.ip);
       setAdminCookies(reply, issueAdminSession(adminToken), app.cookieSecure);
       return { ok: true };
     }
