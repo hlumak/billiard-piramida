@@ -10,6 +10,7 @@ import { tournamentQuery, tournamentsQuery } from '../../lib/queries';
 import { useSubmitOnce } from '../../lib/use-submit-once';
 import { useBotCheck } from '../../lib/bot-check';
 import { BotCheckWidget } from '../BotCheckWidget';
+import { PrivacyNote } from '../PrivacyNote';
 import { rosterProgress } from '../../lib/tournaments';
 import { PhoneField } from '../PhoneField';
 import { m } from '../../paraglide/messages.js';
@@ -187,6 +188,7 @@ export function TournamentRegisterForm({
         <Info aria-hidden className="mt-0.5 size-4 flex-none text-golden-light" />
         {m.tournament_fee_hint()}.
       </p>
+      <PrivacyNote />
     </form>
   );
 }
