@@ -4878,6 +4878,18 @@ test("the live socket opens for the site's own pages only", async () => {
     headers: { origin: 'https://club.example', host: 'club.example' }
   });
   own.terminate();
+  // On a port the proxy in front does not pass on with the name
+  const onPort = await app.injectWS('/api/ws', {
+    headers: { origin: 'http://127.0.0.1:8080', host: '127.0.0.1' }
+  });
+  onPort.terminate();
+  // A name that only starts like the site's is another site
+  await assert.rejects(
+    app.injectWS('/api/ws', {
+      headers: { origin: 'https://club.example.evil.test', host: 'club.example' }
+    }),
+    /403/
+  );
   // Not a browser: no origin to check
   const script = await app.injectWS('/api/ws');
   script.terminate();

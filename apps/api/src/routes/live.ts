@@ -31,23 +31,24 @@ function parseClientMessage(raw: string): ClientMessage | null {
 }
 
 /**
- * Whether a page on `origin` may open the socket: the site itself (same host
- * as the request) or an origin CORS already lets in. Browsers do not apply
+ * Whether a page on `origin` may open the socket: the site itself (the host
+ * the request names; the port is not compared, since the proxy in front
+ * passes the name on without it) or an origin CORS already lets in. Browsers do not apply
  * CORS to a WebSocket handshake, so without this any page on the web could
  * hold sockets open from its visitors' browsers and spend their cap.
  */
 export function isAllowedSocketOrigin(
   origin: string,
-  host: string,
+  hostname: string,
   allowedOrigins: AllowedOrigin[] | undefined
 ): boolean {
-  let originHost: string;
+  let originHostname: string;
   try {
-    originHost = new URL(origin).host;
+    originHostname = new URL(origin).hostname;
   } catch {
     return false;
   }
-  if (originHost === host) return true;
+  if (originHostname === hostname) return true;
   return (allowedOrigins ?? []).some(allowed =>
     typeof allowed === 'string' ? allowed === origin : allowed.test(origin)
   );
@@ -71,7 +72,10 @@ export function liveRoutes(
     // sends none is not a browser and has no visitor to borrow
     preValidation: async (request: FastifyRequest, reply: FastifyReply) => {
       const { origin } = request.headers;
-      if (origin !== undefined && !isAllowedSocketOrigin(origin, request.host, allowedOrigins)) {
+      if (
+        origin !== undefined &&
+        !isAllowedSocketOrigin(origin, request.hostname, allowedOrigins)
+      ) {
         return reply.code(403).send({ error: 'forbidden' });
       }
       return undefined;
