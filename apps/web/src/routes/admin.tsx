@@ -75,9 +75,10 @@ const PANES: Record<AdminPaneId, (context: PaneContext) => ReactNode> = {
 /**
  * Staff session lifecycle: an explicit logout waits for the server (only it
  * can clear the HttpOnly cookie — on the shared reception PC a failed logout
- * must not look like a successful one), and an admin query answering 401/503
- * (rotated token, expired session, admin disabled) drops back to the login
- * exactly once.
+ * must not look like a successful one), and an admin query answering 401
+ * (rotated token, expired session) or the API's own 503 (admin disabled) drops
+ * back to the login exactly once. Any other 503 is the API restarting during
+ * a deploy: the desk stays signed in and the query retries.
  */
 function useAdminSession(queryClient: QueryClient) {
   const dropLocal = () => {
@@ -100,7 +101,7 @@ function useAdminSession(queryClient: QueryClient) {
       if (
         event.query.queryKey[0] !== 'admin' ||
         !(error instanceof ApiError) ||
-        (error.status !== 401 && error.status !== 503) ||
+        !(error.status === 401 || (error.status === 503 && error.code === 'admin_disabled')) ||
         expiring.current
       ) {
         return;

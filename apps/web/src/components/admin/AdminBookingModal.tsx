@@ -453,11 +453,12 @@ export function AdminBookingModal({
   // Remounted by the caller on a prefill/booking change (keyed), so the initial
   // state never needs syncing back from props.
   const { hours: venueHours } = useVenueConfig();
-  const [form, dispatch] = useReducer(
-    formReducer,
-    { prefill, booking, hours: venueHours },
-    initialForm
-  );
+  // What the form opened with. An edit is told apart from it, not from the
+  // booking as the list has it by now: the list refetches under an open
+  // dialog, and a guest's extension arriving that way read as staff having
+  // shortened the booking back.
+  const [opened] = useState(() => initialForm({ prefill, booking, hours: venueHours }));
+  const [form, dispatch] = useReducer(formReducer, opened);
   const { date, startMinute, duration, tableId, offline, name, phone, sportCards, game } = form;
 
   const { data: availability } = useQuery({ ...availabilityQuery(date), enabled: isOpen });
@@ -496,7 +497,7 @@ export function AdminBookingModal({
       // name was refused on a booking that no longer fitted, silently
       // shortened one to the length this form had clamped it to, and undid
       // an extension made while the dialog was open.
-      const was = initialForm({ booking, hours: venueHours });
+      const was = opened;
       const moved =
         date !== was.date || startMinute !== was.startMinute || duration !== was.duration;
       const patch: AdminBookingPatch = {
