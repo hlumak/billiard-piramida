@@ -8,6 +8,7 @@ import {
   BILLIARD_TABLES_COUNT,
   DARTBOARDS_COUNT,
   DEFAULT_HOURLY_RATE_GROSZ,
+  MAX_BOOKING_MINUTES,
   MAX_ORDER_ITEM_QUANTITY,
   MAX_ORDER_UNITS_PER_BOOKING,
   PENDING_SEAT_HOLD_MS,
@@ -5172,4 +5173,44 @@ test('delete my account: wrong passwords count against the account like failed s
     cookies
   });
   assert.equal(me.statusCode, 200);
+});
+
+test('a booking at the longest length allowed cannot be extended, by the guest or the desk', async () => {
+  const secret = 'a-guest-secret-for-the-cap';
+  // Written straight to the table: eight hours do not fit the seeded evening
+  const startsAt = warsawInstantAt(tuesdayIn(11), 12 * 60);
+  const [booking] = await app.db
+    .insert(bookings)
+    .values({
+      tableId: 2,
+      customerName: 'Long Game',
+      customerPhone: '+48512971130',
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + MAX_BOOKING_MINUTES * 60_000),
+      hourlyRateGrosz: BILLIARD_HOUR,
+      manageTokenHash: hashManageToken(secret)
+    })
+    .returning({ id: bookings.id });
+  assert.ok(booking);
+
+  const byGuest = await app.inject({
+    method: 'POST',
+    url: `/api/bookings/${booking.id}/extend`,
+    headers: { 'x-booking-token': secret, 'x-forwarded-for': '198.51.100.130' },
+    payload: { additionalMinutes: 30 }
+  });
+  assert.equal(byGuest.statusCode, 422);
+  assert.equal(byGuest.json().error, 'booking_too_long');
+
+  const byStaff = await app.inject({
+    method: 'PATCH',
+    url: `/api/admin/bookings/${booking.id}`,
+    headers: staff('198.51.100.130'),
+    payload: { extendMinutes: 30 }
+  });
+  assert.equal(byStaff.statusCode, 422);
+  assert.equal(byStaff.json().error, 'booking_too_long');
+
+  const [unchanged] = await app.db.select().from(bookings).where(eq(bookings.id, booking.id));
+  assert.equal(unchanged?.endsAt.getTime(), startsAt.getTime() + MAX_BOOKING_MINUTES * 60_000);
 });
