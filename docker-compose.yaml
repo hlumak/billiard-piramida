@@ -51,6 +51,9 @@ services:
       target: api
     image: ${API_IMAGE:-piramida-api:local}
     command: ['node', 'src/db/migrate.ts']
+    # The image's check asks the API's port, which this run never opens
+    healthcheck:
+      disable: true
     environment:
       DATABASE_URL: *database-url
     depends_on:
