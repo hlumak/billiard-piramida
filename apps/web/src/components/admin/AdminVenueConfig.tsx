@@ -248,10 +248,17 @@ export function AdminVenueConfig({ onShowBooking }: { onShowBooking: (phone: str
     );
   }
 
+  // The bar's "could not save" is about the draft it refused: once that is
+  // edited or thrown away, it says "unsaved changes" (or goes) again
+  const edit = (next: VenueDraft | null) => {
+    if (save.isError) save.reset();
+    setDraft(next);
+  };
+
   const setDay = (weekday: number, day: DayHours) => {
     const hours = [...current.hours] as WeeklyHours;
     hours[weekday] = day;
-    setDraft({ ...current, hours });
+    edit({ ...current, hours });
   };
 
   const ratesValid = RATE_ROWS.every(row => parseRate(current.rates[row.tier]) !== null);
@@ -275,7 +282,7 @@ export function AdminVenueConfig({ onShowBooking }: { onShowBooking: (phone: str
               name={`rate-${row.tier}`}
               value={current.rates[row.tier]}
               onChange={value =>
-                setDraft({ ...current, rates: { ...current.rates, [row.tier]: value } })
+                edit({ ...current, rates: { ...current.rates, [row.tier]: value } })
               }
               isInvalid={parseRate(current.rates[row.tier]) === null}
             >
@@ -349,7 +356,7 @@ export function AdminVenueConfig({ onShowBooking }: { onShowBooking: (phone: str
         dirty={dirty}
         canSave={ratesValid && hoursValid}
         status={save.status}
-        onDiscard={() => setDraft(null)}
+        onDiscard={() => edit(null)}
         onSave={() => save.mutate()}
       />
       <LeaveDialog blocker={leaving} />

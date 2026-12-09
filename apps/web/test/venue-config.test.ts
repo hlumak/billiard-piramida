@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest';
 import { DEFAULT_WEEKLY_HOURS, type ClosureDto, type WeeklyHours } from '@repo/shared';
-import { bookingClubDate, clubMoment, firstOpenDay } from '../src/lib/venue-config';
+import {
+  bookingClubDate,
+  clubMoment,
+  firstOpenDay,
+  groupWeeklyHours,
+  splitOutWeekday
+} from '../src/lib/venue-config';
 
 // 2026-10-15 is a Thursday: 16:00–21:00 in the default hours
 const thursday = '2026-10-15';
@@ -75,4 +81,35 @@ test('skips hours and days staff have closed', () => {
   expect(firstOpenDay(thursday, at(17), DEFAULT_WEEKLY_HOURS, [closure({ tableIds: [1] })])).toBe(
     thursday
   );
+});
+
+test('a day with a note of its own leaves the run it shares hours with', () => {
+  const day = { open: 16, close: 22 };
+  // Every day the same: one row, Monday to Sunday
+  const week: WeeklyHours = [day, day, day, day, day, day, day];
+  const groups = groupWeeklyHours(week);
+  expect(groups.map(group => group.weekdays)).toEqual([[1, 2, 3, 4, 5, 6, 0]]);
+
+  // Wednesday in the middle: the days before it, itself, the days after
+  expect(splitOutWeekday(groups, 3).map(group => group.weekdays)).toEqual([
+    [1, 2],
+    [3],
+    [4, 5, 6, 0]
+  ]);
+  // At either end of the run there is nothing on one side
+  expect(splitOutWeekday(groups, 1).map(group => group.weekdays)).toEqual([
+    [1],
+    [2, 3, 4, 5, 6, 0]
+  ]);
+  expect(splitOutWeekday(groups, 0).map(group => group.weekdays)).toEqual([
+    [1, 2, 3, 4, 5, 6],
+    [0]
+  ]);
+  // The hours stay the run's
+  expect(splitOutWeekday(groups, 3).every(group => group.hours === day)).toBe(true);
+
+  // Already alone on its row: nothing to split
+  const friday = { open: 16, close: 24 };
+  const mixed = groupWeeklyHours([day, day, day, day, day, friday, day]);
+  expect(splitOutWeekday(mixed, 5)).toEqual(mixed);
 });

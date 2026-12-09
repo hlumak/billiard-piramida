@@ -27,15 +27,18 @@ export const Route = createFileRoute('/')({
   // outage take the landing page down (each section hides itself instead).
   // allSettled, not all: one dead feed must not blank the other.
   loader: async ({ context }) => {
-    await Promise.allSettled([
-      context.queryClient.ensureQueryData(newsQuery(getLocale())),
-      context.queryClient.ensureQueryData(tournamentsQuery(getLocale()))
+    const [venueConfig] = await Promise.all([
+      // Asked for here too, not read back from the cache: the root loader
+      // that warms it runs alongside this one, and when this one finished
+      // first `head` built the structured data without rates or hours. The
+      // two share one request.
+      context.queryClient.ensureQueryData(venueConfigQuery()).catch(() => null),
+      Promise.allSettled([
+        context.queryClient.ensureQueryData(newsQuery(getLocale())),
+        context.queryClient.ensureQueryData(tournamentsQuery(getLocale()))
+      ])
     ]);
-    // Warmed by the root loader; read back here so `head` can build the
-    // structured data from the same rates and hours the page renders.
-    return {
-      venueConfig: context.queryClient.getQueryData(venueConfigQuery().queryKey) ?? null
-    };
+    return { venueConfig };
   },
   head: ({ match, loaderData }) => ({
     ...pageHead(m.seo_title_home(), m.seo_desc_home(), match.pathname),

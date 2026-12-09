@@ -1,7 +1,12 @@
 import { BOOKING_DAYS_AHEAD, clubClosureOn, hoursForDate, weekdayOf } from '@repo/shared';
 import { addDays, formatDay, formatHour, weekdayName } from '../../lib/format';
 import { closedSpanLine, closedSpanText, hoursLeft } from '../../lib/closures';
-import { clubMoment, groupWeeklyHours, useVenueConfig } from '../../lib/venue-config';
+import {
+  clubMoment,
+  groupWeeklyHours,
+  splitOutWeekday,
+  useVenueConfig
+} from '../../lib/venue-config';
 import { m } from '../../paraglide/messages.js';
 
 /** "понеділок" for one day, "понеділок – четвер" for a run. */
@@ -41,10 +46,14 @@ export function HoursList({ className }: { className?: string }) {
     });
   }
 
+  // A closure is today's alone: it gets today's own row
+  const groups = groupWeeklyHours(hours);
+  const rows = todayClosure ? splitOutWeekday(groups, today) : groups;
+
   return (
     <div className={className}>
       <dl className="flex flex-col gap-0.5 text-[15px]">
-        {groupWeeklyHours(hours).map(group => {
+        {rows.map(group => {
           const isToday = group.weekdays.includes(today);
           const closure = isToday ? todayClosure : null;
           const usual = group.closed

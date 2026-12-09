@@ -267,9 +267,15 @@ function LookupSection({ signedIn }: { signedIn: boolean }) {
         onSubmit={async event => {
           event.preventDefault();
           if (lookup.isPending) return;
-          // The phone metadata is only needed here, on submit: load it then
-          const { isValidPhone } = await import('@repo/shared/phone');
-          if (!isValidPhone(phone)) {
+          // The phone metadata is only needed here, on submit: load it then.
+          // If it will not load (offline, or a page from before a deploy
+          // asking for a file that is gone) the search goes ahead and the API,
+          // which checks the number too, answers: before, nothing happened.
+          const isValid = await import('@repo/shared/phone').then(
+            phones => phones.isValidPhone(phone),
+            () => true
+          );
+          if (!isValid) {
             setPhoneError(m.err_phone_invalid());
             return;
           }
