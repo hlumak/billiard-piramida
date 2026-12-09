@@ -2,7 +2,13 @@ import assert from 'node:assert';
 import { Type } from 'typebox';
 import { count, eq, sql } from 'drizzle-orm';
 import { foodItems, foodItemTranslations, orderItems } from '../db/schema.ts';
-import { ADMIN_MENU_ITEM_RESPONSE, ERROR_RESPONSE, INT_ID, LOCALE_SCHEMA } from '../lib/schemas.ts';
+import {
+  ADMIN_MENU_ITEM_RESPONSE,
+  ERROR_RESPONSE,
+  INT_ID,
+  LOCALE_SCHEMA,
+  hasRepeatedLocale
+} from '../lib/schemas.ts';
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from '../lib/errors.ts';
 import { insertWithFreeSlug, slugify } from '../lib/slug.ts';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
@@ -84,6 +90,9 @@ export const adminMenuRoutes: FastifyPluginAsyncTypebox = async admin => {
     },
     async (request, reply) => {
       const { category, priceGrosz, translations } = request.body;
+      if (hasRepeatedLocale(translations)) {
+        return reply.code(422).send({ error: 'duplicate_locale' });
+      }
       const en = translations.find(t => t.locale === 'en');
       const uk = translations.find(t => t.locale === 'uk');
       const base = slugify((en ?? uk ?? translations[0]!).name, 'dish');
@@ -144,6 +153,9 @@ export const adminMenuRoutes: FastifyPluginAsyncTypebox = async admin => {
     },
     async (request, reply) => {
       const { isAvailable, priceGrosz, category, translations } = request.body;
+      if (translations !== undefined && hasRepeatedLocale(translations)) {
+        return reply.code(422).send({ error: 'duplicate_locale' });
+      }
       const patch = {
         ...(isAvailable !== undefined ? { isAvailable } : {}),
         ...(priceGrosz !== undefined ? { priceGrosz } : {}),

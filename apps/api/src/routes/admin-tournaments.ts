@@ -25,6 +25,7 @@ import {
   ERROR_RESPONSE,
   INT_ID,
   LOCALE_SCHEMA,
+  hasRepeatedLocale,
   TOURNAMENT_REGISTRATION_STATUS,
   TOURNAMENT_STATUS,
   UUID
@@ -236,6 +237,9 @@ export const adminTournamentRoutes: FastifyPluginAsyncTypebox = async admin => {
     },
     async (request, reply) => {
       const { status, startsOn, startHour, registrationDeadline, translations } = request.body;
+      if (translations !== undefined && hasRepeatedLocale(translations)) {
+        return reply.code(422).send({ error: 'duplicate_locale' });
+      }
       const { endHour, tableIds, entryFeeGrosz, minPlayers, maxPlayers } = request.body;
 
       const imageUrl = cleanText(request.body.imageUrl) ?? null;
@@ -339,6 +343,9 @@ export const adminTournamentRoutes: FastifyPluginAsyncTypebox = async admin => {
     },
     async (request, reply) => {
       const { status, startsOn, startHour, registrationDeadline, translations } = request.body;
+      if (translations !== undefined && hasRepeatedLocale(translations)) {
+        return reply.code(422).send({ error: 'duplicate_locale' });
+      }
       const { endHour, tableIds, entryFeeGrosz, minPlayers, maxPlayers } = request.body;
 
       if (hasImpossibleDate(startsOn, registrationDeadline)) {

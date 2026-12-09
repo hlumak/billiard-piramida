@@ -1786,7 +1786,8 @@ test('active booking: public cancel is rejected, admin cancel succeeds', async (
       endsAt: new Date(slotStart + 4 * SLOT),
       // Written straight to the table, so the rate the API would have locked in
       // has to be supplied here too
-      hourlyRateGrosz: BILLIARD_HOUR
+      hourlyRateGrosz: BILLIARD_HOUR,
+      manageTokenHash: hashManageToken('the-active-guests-secret')
     })
     .returning({ id: bookings.id });
   await pool.end();
@@ -1796,7 +1797,7 @@ test('active booking: public cancel is rejected, admin cancel succeeds', async (
   const pub = await app.inject({
     method: 'POST',
     url: `/api/bookings/${row.id}/cancel`,
-    headers: ip
+    headers: { ...ip, 'x-booking-token': 'the-active-guests-secret' }
   });
   assert.equal(pub.statusCode, 409);
   assert.equal(pub.json().error, 'only_upcoming_can_be_cancelled');
@@ -3565,14 +3566,16 @@ test('black list: staff add and remove numbers by hand', async () => {
 
   const removed = await app.inject({
     method: 'DELETE',
-    url: `/api/admin/blacklist/${encodeURIComponent('+48601234777')}`,
-    headers
+    url: '/api/admin/blacklist',
+    headers,
+    payload: { phone: '+48 601 234 777' }
   });
   assert.equal(removed.statusCode, 200);
   const gone = await app.inject({
     method: 'DELETE',
-    url: `/api/admin/blacklist/${encodeURIComponent('+48601234777')}`,
-    headers
+    url: '/api/admin/blacklist',
+    headers,
+    payload: { phone: '+48 601 234 777' }
   });
   assert.equal(gone.statusCode, 404);
 });
@@ -4855,4 +4858,113 @@ test('signing in forgives the wrong keys typed before it', async () => {
   // One more slip later in the shift is the first of a new run, not the tenth
   assert.equal((await guess('wrong-key')).statusCode, 401);
   assert.equal((await guess('test-admin-token')).statusCode, 200);
+});
+
+test("an unknown path answers in the API's own shape and counts against the limit", async () => {
+  const res = await app.inject({ method: 'GET', url: '/api/no-such-thing' });
+  assert.equal(res.statusCode, 404);
+  assert.deepEqual(res.json(), { error: 'not_found' });
+  assert.ok(res.headers['x-ratelimit-remaining'] !== undefined);
+});
+
+test("the live socket opens for the site's own pages only", async () => {
+  // A page on another site, in a visitor's browser
+  await assert.rejects(
+    app.injectWS('/api/ws', { headers: { origin: 'https://elsewhere.example' } }),
+    /403/
+  );
+  // The site itself: the origin's host is the host asked
+  const own = await app.injectWS('/api/ws', {
+    headers: { origin: 'https://club.example', host: 'club.example' }
+  });
+  own.terminate();
+  // Not a browser: no origin to check
+  const script = await app.injectWS('/api/ws');
+  script.terminate();
+});
+
+test('a locale named twice in one save is refused, not a server error', async () => {
+  const headers = staff('198.51.100.124');
+  const twice = [
+    { locale: 'pl', name: 'Sernik', title: 'Sernik' },
+    { locale: 'pl', name: 'Sernik drugi', title: 'Sernik drugi' }
+  ];
+  const dish = await app.inject({
+    method: 'POST',
+    url: '/api/admin/menu',
+    headers,
+    payload: {
+      category: 'dessert',
+      priceGrosz: 18_00,
+      translations: twice.map(({ locale, name }) => ({ locale, name }))
+    }
+  });
+  assert.equal(dish.statusCode, 422);
+  assert.equal(dish.json().error, 'duplicate_locale');
+  const news = await app.inject({
+    method: 'POST',
+    url: '/api/admin/news',
+    headers,
+    payload: { translations: twice.map(({ locale, title }) => ({ locale, title })) }
+  });
+  assert.equal(news.statusCode, 422);
+  assert.equal(news.json().error, 'duplicate_locale');
+  const tournament = await app.inject({
+    method: 'POST',
+    url: '/api/admin/tournaments',
+    headers,
+    payload: {
+      status: 'registration',
+      translations: twice.map(({ locale, title }) => ({ locale, title }))
+    }
+  });
+  assert.equal(tournament.statusCode, 422);
+  assert.equal(tournament.json().error, 'duplicate_locale');
+});
+
+test('a name of spaces alone does not make an account', async () => {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': '198.51.100.125' },
+    payload: { phone: '+48 600 700 825', name: '   ', password: 'secret-pass-1' }
+  });
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.json().error, 'invalid_name');
+});
+
+test('a booking logged at the desk opens to staff only, not to whoever has its id', async () => {
+  const headers = staff('198.51.100.126');
+  const created = await app.inject({
+    method: 'POST',
+    url: '/api/admin/bookings',
+    headers,
+    payload: {
+      tableId: 3,
+      date: tuesdayIn(30),
+      startMinute: 17 * 60,
+      durationMinutes: 60,
+      customerName: 'Desk Guest',
+      customerPhone: '+48512971126'
+    }
+  });
+  assert.equal(created.statusCode, 201);
+  const { id } = created.json();
+  const guest = { 'x-forwarded-for': '198.51.100.127' };
+
+  const view = await app.inject({ method: 'GET', url: `/api/bookings/${id}`, headers: guest });
+  assert.equal(view.statusCode, 404);
+  const cancel = await app.inject({
+    method: 'POST',
+    url: `/api/bookings/${id}/cancel`,
+    headers: guest
+  });
+  assert.equal(cancel.statusCode, 404);
+  // A made-up secret is no better than none
+  const guessed = await app.inject({
+    method: 'GET',
+    url: `/api/bookings/${id}`,
+    headers: { ...guest, 'x-booking-token': 'anything' }
+  });
+  assert.equal(guessed.statusCode, 404);
 });

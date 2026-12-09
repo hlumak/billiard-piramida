@@ -98,6 +98,8 @@ export function authRoutes(app: AppInstance, authEnabled: boolean) {
       const { password, name, sportCardType, sportCardNumber } = request.body;
       const phone = normalizePhone(request.body.phone);
       if (phone === null) return reply.code(400).send({ error: 'invalid_phone' });
+      // Spaces alone pass the schema's length check and saved an empty name
+      if (name.trim() === '') return reply.code(422).send({ error: 'invalid_name' });
 
       // Check before hashing so an obvious duplicate doesn't pay the scrypt cost
       const [existing] = await app.db.select().from(users).where(eq(users.phone, phone));

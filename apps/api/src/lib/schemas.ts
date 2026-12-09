@@ -201,6 +201,15 @@ export const LOCALE_SCHEMA = Type.Union([
   Type.Literal('en')
 ]);
 
+/**
+ * Whether a list of translations names a locale twice. One statement cannot
+ * upsert the same row twice, so the database refused the whole save with an
+ * error that reached staff as a 500.
+ */
+export function hasRepeatedLocale(translations: readonly { locale: string }[]): boolean {
+  return new Set(translations.map(t => t.locale)).size !== translations.length;
+}
+
 export const MENU_TRANSLATION = Type.Object({
   locale: LOCALE_SCHEMA,
   name: Type.String(),

@@ -3,7 +3,13 @@ import { Type } from 'typebox';
 import { isSafeUrl } from '@repo/shared';
 import { and, asc, desc, eq, notInArray, sql } from 'drizzle-orm';
 import { newsItems, newsItemTranslations } from '../db/schema.ts';
-import { ADMIN_NEWS_ITEM_RESPONSE, ERROR_RESPONSE, INT_ID, LOCALE_SCHEMA } from '../lib/schemas.ts';
+import {
+  ADMIN_NEWS_ITEM_RESPONSE,
+  ERROR_RESPONSE,
+  INT_ID,
+  LOCALE_SCHEMA,
+  hasRepeatedLocale
+} from '../lib/schemas.ts';
 import { hasArticleText } from './news.ts';
 import { insertWithFreeSlug, slugify } from '../lib/slug.ts';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
@@ -104,6 +110,9 @@ export const adminNewsRoutes: FastifyPluginAsyncTypebox = async admin => {
     },
     async (request, reply) => {
       const { sortOrder, isPublished, translations } = request.body;
+      if (hasRepeatedLocale(translations)) {
+        return reply.code(422).send({ error: 'duplicate_locale' });
+      }
       const imageUrl = cleanUrl(request.body.imageUrl) ?? null;
       const linkUrl = cleanUrl(request.body.linkUrl) ?? null;
       if ([imageUrl, linkUrl].some(url => url !== null && !isSafeUrl(url))) {
@@ -173,6 +182,9 @@ export const adminNewsRoutes: FastifyPluginAsyncTypebox = async admin => {
     },
     async (request, reply) => {
       const { sortOrder, isPublished, translations } = request.body;
+      if (translations !== undefined && hasRepeatedLocale(translations)) {
+        return reply.code(422).send({ error: 'duplicate_locale' });
+      }
       // undefined = leave the column alone, null = clear it
       const imageUrl = cleanUrl(request.body.imageUrl);
       const linkUrl = cleanUrl(request.body.linkUrl);

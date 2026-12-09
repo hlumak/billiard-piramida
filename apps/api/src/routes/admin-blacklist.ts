@@ -97,16 +97,21 @@ export const adminBlacklistRoutes: FastifyPluginAsyncTypebox = async admin => {
     }
   );
 
+  // The number travels in the body, not the path: a path is written to the
+  // access log of every hop on the way here
   admin.delete(
-    '/api/admin/blacklist/:phone',
+    '/api/admin/blacklist',
     {
       schema: {
-        params: Type.Object({ phone: Type.String({ minLength: 5, maxLength: 25 }) }),
+        body: Type.Object(
+          { phone: Type.String({ minLength: 5, maxLength: 25 }) },
+          { additionalProperties: false }
+        ),
         response: { 200: Type.Object({ deleted: Type.Boolean() }), '4xx': ERROR_RESPONSE }
       }
     },
     async (request, reply) => {
-      const phone = normalizePhone(request.params.phone);
+      const phone = normalizePhone(request.body.phone);
       if (phone === null) return reply.code(422).send({ error: 'invalid_phone' });
       const deleted = await admin.db
         .delete(blacklist)

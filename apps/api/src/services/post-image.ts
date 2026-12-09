@@ -152,6 +152,8 @@ async function assertFetchable(url: URL, resolve: NonNullable<PostImageDeps['res
 async function readCapped(response: Response, maxBytes: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
+    // Not read, so let go of: an abandoned body keeps its connection open
+    await response.body?.cancel();
     throw new PostImageError('import_failed', 'response too large');
   }
   const reader = response.body?.getReader();
@@ -159,7 +161,15 @@ async function readCapped(response: Response, maxBytes: number): Promise<Uint8Ar
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    let chunk: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      chunk = await reader.read();
+    } catch (err) {
+      // The connection dropped, or the timeout fired, part-way through the
+      // body: the same "could not fetch it" as a failed request, not a 500
+      throw new PostImageError('import_failed', `body failed: ${(err as Error).message}`);
+    }
+    const { done, value } = chunk;
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
