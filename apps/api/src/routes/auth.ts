@@ -1,7 +1,7 @@
 import { Type } from 'typebox';
 import type { UserProfileDto } from '@repo/shared';
 import { eq } from 'drizzle-orm';
-import { users } from '../db/schema.ts';
+import { bookings, tournamentRegistrations, users } from '../db/schema.ts';
 import { normalizePhone } from '@repo/shared/phone';
 import { clearUserCookies, setUserCookies } from '../lib/cookies.ts';
 import { FailureLimiter } from '../lib/failure-limiter.ts';
@@ -44,6 +44,12 @@ const UPDATE_BODY = Type.Object(
     name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
     ...CARD_FIELDS
   },
+  { additionalProperties: false }
+);
+
+// No minimum length: this is a check against the stored hash, not a new password
+const DELETE_BODY = Type.Object(
+  { password: Type.String({ minLength: 1, maxLength: 100 }) },
   { additionalProperties: false }
 );
 
@@ -229,6 +235,61 @@ export function authRoutes(app: AppInstance, authEnabled: boolean) {
         .returning();
       if (!updated) return reply.code(404).send({ error: 'not_found' });
       return toProfile(updated);
+    }
+  );
+
+  /**
+   * Delete my account. Asks for the password again: the session cookie lives
+   * for a month, and a phone left unlocked should not be enough to erase an
+   * account for good.
+   *
+   * What goes is the account: the sign-in, the password hash, the saved card.
+   * Bookings and tournament seats stay, as the reservations of a guest who
+   * never registered — the club still expects those people at the table, and
+   * the name and number on them were given for the reservation, not for the
+   * account. Whoever made them keeps managing them with the booking's own
+   * secret or finds them by phone.
+   */
+  app.delete(
+    '/api/auth/me',
+    {
+      preHandler: guard,
+      // As tight as sign-in: it is one more place to try a password
+      config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+      schema: {
+        body: DELETE_BODY,
+        response: { 200: Type.Object({ ok: Type.Boolean() }), '4xx': ERROR_RESPONSE }
+      }
+    },
+    async (request, reply) => {
+      const user = await app.authenticatedUser(request);
+      if (!user) return reply.code(401).send({ error: 'unauthorized' });
+      // The same count as sign-in: wrong guesses here and there add up
+      if (loginFailures.isBlocked(user.phone)) {
+        return reply.code(429).send({ error: 'rate_limited' });
+      }
+      const check = await verifyPassword(request.body.password, user.passwordHash);
+      if (!check.valid) {
+        loginFailures.fail(user.phone);
+        // Not a 401, which the web app reads as "the session is dead"
+        return reply.code(403).send({ error: 'wrong_password' });
+      }
+
+      await app.db.transaction(async tx => {
+        // Held to the end, so a booking made by this account at the same
+        // moment waits and cannot slip in between the two steps below
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, user.id)).for('update');
+        await tx.update(bookings).set({ userId: null }).where(eq(bookings.userId, user.id));
+        await tx
+          .update(tournamentRegistrations)
+          .set({ userId: null })
+          .where(eq(tournamentRegistrations.userId, user.id));
+        await tx.delete(users).where(eq(users.id, user.id));
+      });
+      loginFailures.reset(user.phone);
+      request.log.info('account deleted');
+      clearUserCookies(reply, app.cookieSecure);
+      return { ok: true };
     }
   );
 }

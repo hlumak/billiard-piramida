@@ -5,12 +5,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { formatPhone } from '@repo/shared/phone';
 import { CardFields, type CardsState } from './CardFields';
+import { DeleteAccountModal } from './DeleteAccountModal';
 import { QueryError } from '../QueryError';
 import { ApiError } from '../../lib/api';
 import { authApi, clearSession, dropSessionData, profileQuery } from '../../lib/auth';
 import { m } from '../../paraglide/messages.js';
 
-export function ProfileView({ onSignedOut }: { onSignedOut: () => void }) {
+export function ProfileView({
+  onSignedOut,
+  onDeleted
+}: {
+  onSignedOut: () => void;
+  /** The account is gone, and the session with it */
+  onDeleted: () => void;
+}) {
   const queryClient = useQueryClient();
   const { data: profile, isPending, error, refetch } = useQuery(profileQuery());
   // The user's edits; until the first one the form shows the saved profile
@@ -129,6 +137,8 @@ export function ProfileView({ onSignedOut }: { onSignedOut: () => void }) {
           <p className="text-sm text-danger-soft-foreground">{m.err_generic()}</p>
         ) : null}
       </form>
+
+      <DeleteAccountModal phone={profile.phone} onDeleted={onDeleted} />
     </div>
   );
 }

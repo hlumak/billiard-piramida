@@ -4984,3 +4984,192 @@ test('a booking logged at the desk opens to staff only, not to whoever has its i
   });
   assert.equal(guessed.statusCode, 404);
 });
+
+test('delete my account: the password is asked again, the account goes, its bookings stay', async () => {
+  const ip = { 'x-forwarded-for': '198.51.100.71' };
+  const phone = '+48 600 700 910';
+  const registered = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: ip,
+    payload: { phone, name: 'Delete Me', password: 'secret-pass-10', sportCardType: 'multisport' }
+  });
+  assert.equal(registered.statusCode, 201);
+  const userId: string = registered.json().profile.id;
+  const token = registered.cookies.find(c => c.name === 'token')?.value;
+  assert.ok(token);
+  const cookies = { token };
+
+  const booked = await app.inject({
+    method: 'POST',
+    url: '/api/bookings',
+    headers: ip,
+    cookies,
+    payload: {
+      tableId: 4,
+      // Within the two weeks a guest may book ahead
+      date: nextDate(4),
+      startMinute: 16 * 60,
+      durationMinutes: 60,
+      customerName: 'Delete Me',
+      customerPhone: phone
+    }
+  });
+  assert.equal(booked.statusCode, 201, booked.body);
+  const booking = booked.json();
+  const [owned] = await app.db.select().from(bookings).where(eq(bookings.id, booking.id));
+  assert.equal(owned?.userId, userId);
+
+  const remove = (payload: Record<string, string>, sent: Record<string, string> = cookies) =>
+    app.inject({ method: 'DELETE', url: '/api/auth/me', headers: ip, cookies: sent, payload });
+
+  // Not signed in, no password, the wrong one: nothing happens
+  assert.equal((await remove({ password: 'secret-pass-10' }, {})).statusCode, 401);
+  assert.equal((await remove({})).statusCode, 400);
+  const wrong = await remove({ password: 'not-my-password' });
+  assert.equal(wrong.statusCode, 403);
+  assert.equal(wrong.json().error, 'wrong_password');
+  assert.equal(
+    (await app.inject({ method: 'GET', url: '/api/auth/me', headers: ip, cookies })).statusCode,
+    200
+  );
+
+  const removed = await remove({ password: 'secret-pass-10' });
+  assert.equal(removed.statusCode, 200, removed.body);
+  assert.deepEqual(removed.json(), { ok: true });
+  // Both cookies are cleared, as on sign-out
+  for (const name of ['token', 'piramida.auth']) {
+    const cleared = removed.cookies.find(c => c.name === name);
+    assert.ok(cleared && (cleared.value === '' || cleared.maxAge === 0 || cleared.expires), name);
+  }
+
+  // The row is gone, and with it the hash and the card
+  assert.deepEqual(await app.db.select().from(users).where(eq(users.id, userId)), []);
+  // A session left on another device is worth nothing now
+  assert.equal(
+    (await app.inject({ method: 'GET', url: '/api/auth/me', headers: ip, cookies })).statusCode,
+    401
+  );
+  const login = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    headers: ip,
+    payload: { phone, password: 'secret-pass-10' }
+  });
+  assert.equal(login.statusCode, 401);
+
+  // The booking stays a booking: confirmed, with the name and number the
+  // club needs, managed with its own secret like any guest's
+  const [kept] = await app.db.select().from(bookings).where(eq(bookings.id, booking.id));
+  assert.equal(kept?.userId, null);
+  assert.equal(kept?.status, 'confirmed');
+  assert.equal(kept?.customerPhone, '+48600700910');
+  const viewed = await app.inject({
+    method: 'GET',
+    url: `/api/bookings/${booking.id}`,
+    headers: { ...ip, 'x-booking-token': booking.manageToken }
+  });
+  assert.equal(viewed.statusCode, 200);
+  // …and no longer opens for the old session alone
+  const bySession = await app.inject({
+    method: 'GET',
+    url: `/api/bookings/${booking.id}`,
+    headers: ip,
+    cookies
+  });
+  assert.equal(bySession.statusCode, 404);
+
+  // The number is free to register again
+  const again = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': '198.51.100.72' },
+    payload: { phone, name: 'Back Again', password: 'secret-pass-11' }
+  });
+  assert.equal(again.statusCode, 201);
+  assert.equal(again.json().profile.sportCardType, null);
+  // The old booking is not handed to the new account
+  const mine = await app.inject({
+    method: 'GET',
+    url: '/api/bookings/mine',
+    headers: { 'x-forwarded-for': '198.51.100.72' },
+    cookies: { token: again.cookies.find(c => c.name === 'token')!.value }
+  });
+  assert.deepEqual(mine.json(), []);
+});
+
+test('delete my account: a tournament seat taken while signed in stays on the roster', async () => {
+  const ip = '198.51.100.73';
+  const created = await createTournament(ip, {
+    slug: 'delete-account-cup',
+    registrationDeadline: nextDate(5),
+    minPlayers: 2,
+    maxPlayers: 8
+  });
+  const phone = '+48 600 700 911';
+  const registered = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': ip },
+    payload: { phone, name: 'Seat Keeper', password: 'secret-pass-12' }
+  });
+  const cookies = { token: registered.cookies.find(c => c.name === 'token')!.value };
+  const seat = await app.inject({
+    method: 'POST',
+    url: '/api/tournaments/delete-account-cup/register',
+    headers: { 'x-forwarded-for': ip },
+    cookies,
+    payload: { name: 'Seat Keeper', phone }
+  });
+  assert.equal(seat.statusCode, 201, seat.body);
+
+  const removed = await app.inject({
+    method: 'DELETE',
+    url: '/api/auth/me',
+    headers: { 'x-forwarded-for': ip },
+    cookies,
+    payload: { password: 'secret-pass-12' }
+  });
+  assert.equal(removed.statusCode, 200, removed.body);
+
+  const roster = await app.inject({
+    method: 'GET',
+    url: `/api/admin/tournaments/${created.id}/registrations`,
+    headers: staff(ip)
+  });
+  assert.equal(roster.statusCode, 200);
+  assert.equal(roster.json().length, 1);
+  assert.equal(roster.json()[0].phone, '+48600700911');
+  assert.equal(roster.json()[0].userId, null);
+});
+
+test('delete my account: wrong passwords count against the account like failed sign-ins', async () => {
+  const phone = '+48 600 700 912';
+  const registered = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    headers: { 'x-forwarded-for': '198.51.100.74' },
+    payload: { phone, name: 'Guess Guard', password: 'secret-pass-13' }
+  });
+  const cookies = { token: registered.cookies.find(c => c.name === 'token')!.value };
+  const remove = (i: number, password: string) =>
+    app.inject({
+      method: 'DELETE',
+      url: '/api/auth/me',
+      headers: { 'x-forwarded-for': `203.0.113.${60 + i}` },
+      cookies,
+      payload: { password }
+    });
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await remove(i, `wrong-pass-${i}`)).statusCode, 403);
+  }
+  // Even the right one now waits out the window, and the account is intact
+  assert.equal((await remove(11, 'secret-pass-13')).statusCode, 429);
+  const me = await app.inject({
+    method: 'GET',
+    url: '/api/auth/me',
+    headers: { 'x-forwarded-for': '203.0.113.80' },
+    cookies
+  });
+  assert.equal(me.statusCode, 200);
+});

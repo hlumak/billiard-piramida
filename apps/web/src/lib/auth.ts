@@ -42,7 +42,10 @@ export const authApi = {
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   me: (signal?: AbortSignal) => request<UserProfileDto>('/api/auth/me', { signal }),
   update: (input: ProfileUpdateInput) =>
-    request<UserProfileDto>('/api/auth/me', { method: 'PATCH', body: input })
+    request<UserProfileDto>('/api/auth/me', { method: 'PATCH', body: input }),
+  /** For good, and only with the password given again. */
+  deleteAccount: (password: string) =>
+    request<{ ok: boolean }>('/api/auth/me', { method: 'DELETE', body: { password } })
 };
 
 export const profileQuery = () =>
