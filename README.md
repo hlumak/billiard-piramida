@@ -93,8 +93,11 @@ names the commit an image was built from.
 
 `.github/workflows/deploy.yaml` runs the script for every commit on `main` whose
 CI passed. A commit message containing `[skip deploy]` is left out (for a
-migration better run at night, say); deploy it later with "Run workflow" on the
-Deploy page, which takes a full sha or defaults to the latest `main`.
+migration better run at night, say), and so is every later commit until that one
+is live: the script refuses an automatic deploy that would carry it along.
+Release it with "Run workflow" on the Deploy page, which takes a full sha or
+defaults to the latest `main`; on the server by hand that is
+`scripts/deploy.sh <sha> manual`.
 
 The workflow connects with a key that may run only the script. On the server, in
 `/root/.ssh/authorized_keys`:
@@ -105,7 +108,7 @@ restrict,command="/root/billiard-piramida/scripts/deploy.sh" ssh-ed25519 AAAA…
 
 `restrict` turns off the shell, port forwarding and the rest; the forced command
 receives what the client asked to run as `SSH_ORIGINAL_COMMAND` and accepts only
-a full sha of a commit on `main`. The GitHub environment `production` holds three
+a full sha of a commit on `main`, with `manual` after it for a run by hand. The GitHub environment `production` holds three
 secrets: `DEPLOY_HOST` (the server's address), `DEPLOY_KNOWN_HOSTS` (its line
 `<address> ssh-ed25519 …`) and `DEPLOY_SSH_KEY` (the private key). The address
 stays out of this repository because Cloudflare hides the origin. To replace
