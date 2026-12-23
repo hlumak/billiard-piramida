@@ -27,16 +27,16 @@ Monorepo for the booking site of a billiard club in Poland: nine billiard tables
   the switcher, then the browser's, then pl
 - **Shared** (`packages/shared`): business rules (hours, pricing, venue) and DTO types
 
-Node 26.15.0 (`.node-version` pins the major, v26), pnpm 12.28.0 (`packageManager`).
+Node 26.15.1 (`.node-version` pins the major, v26), pnpm 12.30.1 (`packageManager`).
 
 Installing pnpm on a dev machine: pnpm's standalone installer, pinned to the
 project's version (without `PNPM_VERSION` it installs the latest):
 
 ```sh
 # Linux / macOS
-curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.28.0 sh -
+curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.30.1 sh -
 # Windows (PowerShell)
-$env:PNPM_VERSION = "12.28.0"; Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
+$env:PNPM_VERSION = "12.30.1"; Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
 ```
 
 Servers need no pnpm: everything builds inside Docker, and the runtime images
